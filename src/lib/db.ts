@@ -21,6 +21,7 @@ function getDb(): Database.Database {
 }
 
 function initSchema(db: Database.Database) {
+  const hadWatchTime = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_time'`).get();
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,7 +62,32 @@ function initSchema(db: Database.Database) {
       added_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(user_id, anime_id)
     );
+
+    -- Time actually spent playing, per user / day (Europe/Riga) / anime.
+    -- Unlike watch_history (one row per episode holding the playhead), this
+    -- only ever grows: skipping ahead adds nothing, rewatching adds again.
+    CREATE TABLE IF NOT EXISTS watch_time (
+      user_id INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      anime_id INTEGER NOT NULL,
+      seconds INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, day, anime_id)
+    );
+    CREATE INDEX IF NOT EXISTS watch_time_day ON watch_time(day);
   `);
+
+  // First run with the new table: seed it from the old per-episode history
+  // (best available guess) so the leaderboard doesn't start from zero.
+  if (!hadWatchTime) {
+    db.exec(`
+      INSERT INTO watch_time (user_id, day, anime_id, seconds)
+      SELECT user_id, date(updated_at), anime_id,
+        SUM(CASE WHEN duration_seconds > 0 AND watched_seconds > duration_seconds THEN duration_seconds ELSE watched_seconds END)
+      FROM watch_history
+      WHERE watched_seconds > 0
+      GROUP BY user_id, date(updated_at), anime_id
+    `);
+  }
 }
 
 export default getDb;

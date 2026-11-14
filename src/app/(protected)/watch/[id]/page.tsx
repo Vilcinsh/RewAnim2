@@ -77,6 +77,10 @@ export default async function WatchPage({ params, searchParams }: Props) {
   });
 
   const epTitle = stream.get(currentEp)?.title ?? null;
+  // Pick up where this episode was left off — unless it was basically finished.
+  const saved = progressByEp.get(currentEp);
+  const resumeAt = saved && saved.durationSeconds > 0 && saved.watchedSeconds >= 30
+    && saved.watchedSeconds / saved.durationSeconds < 0.9 ? saved.watchedSeconds : null;
   const navBtn = 'flex h-11 items-center gap-1.5 rounded-btn px-4 text-sm font-semibold transition-colors';
 
   const titleRow = (
@@ -132,6 +136,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
             genres={anime.genres}
             belowPlayer={titleRow}
             partyId={party}
+            resumeAt={resumeAt}
           />
           </AmbientGlow>
         </div>

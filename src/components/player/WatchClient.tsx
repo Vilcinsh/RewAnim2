@@ -8,6 +8,7 @@ import { useWatchParty } from '@/components/party/useWatchParty';
 import { usePartyFollower } from '@/components/party/usePartyFollower';
 import PartyOverlay from '@/components/party/PartyOverlay';
 import PartyPanel from '@/components/party/PartyPanel';
+import { MegaplayBridge } from '@/components/party/megaplayBridge';
 import type { PartySource } from '@/lib/party';
 
 // 'iframe' is MegaPlay's own embed player, rendered directly rather than
@@ -48,6 +49,8 @@ type Props = {
   belowPlayer?: React.ReactNode;
   /** Watch party room id from `?party=`, if joining/hosting one. */
   partyId?: string | null;
+  /** Saved position (seconds) to resume this episode from, if unfinished. */
+  resumeAt?: number | null;
 };
 
 const W = strings.watch;
@@ -176,7 +179,7 @@ function savePreferredVoice(animeId: number, tid: number) {
 /** How many teams to try before giving up when the preferred one lacks this episode. */
 const VOICE_FALLBACK_TRIES = 6;
 
-export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null }: Props) {
+export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null }: Props) {
   const [showAllVoices, setShowAllVoices] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const autoLoadSeq = useRef(0);
@@ -236,6 +239,9 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const enCompletedPassesRef = useRef(0);
   const enFallbackRef = useRef<Awaited<ReturnType<typeof probeCombo>> | null>(null);
   const enDubResultsRef = useRef<Awaited<ReturnType<typeof probeCombo>>[]>([]);
+  const enUnsyncedResultsRef = useRef<Awaited<ReturnType<typeof probeCombo>>[]>([]);
+  const partyModeRef = useRef(!!partyId);
+  useEffect(() => { partyModeRef.current = !!partyId; }, [partyId]);
   const preferredComboKeyRef = useRef<string | null>(loadPreferredComboKey());
   const [anivaAvailability, setAnivaAvailability] = useState<AnivaAvailability | null>(null);
 
@@ -243,6 +249,14 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const lastSaveRef = useRef(0);
   const watchedFiredRef = useRef(false);
   const latestProgressRef = useRef<{ currentTime: number; duration: number } | null>(null);
+  // Seconds actually played and not yet reported (rides along with progress saves).
+  const playedRef = useRef(0);
+  const handlePlayed = useCallback((s: number) => { playedRef.current += s; }, []);
+  const takePlayed = useCallback(() => {
+    const whole = Math.floor(playedRef.current);
+    playedRef.current -= whole;
+    return whole;
+  }, []);
 
   // Load preferences on mount
   useEffect(() => {
@@ -285,8 +299,9 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // AnimeDunya, which still answers a "dub" stream request with its JP sub
   // track relabeled) never get a dub combo generated in the first place.
   const enCombos = useMemo<EnCombo[]>(() => {
-    // MegaPlay is a foreign iframe we can't drive, so it can't be synced.
-    const combos: EnCombo[] = [...MIRURO_COMBOS, ...(partyMode ? [] : MEGAPLAY_COMBOS)];
+    // MegaPlay stays listed in a party too, but only as a last resort: it's
+    // a foreign iframe we can't drive, so it can't be synced (see below).
+    const combos: EnCombo[] = [...MIRURO_COMBOS, ...MEGAPLAY_COMBOS];
     if (anivaAvailability) {
       for (const p of ANIVA_PROVIDERS) {
         const avail = anivaAvailability[p.slug];
@@ -296,7 +311,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       }
     }
     return combos;
-  }, [anivaAvailability, currentEp, partyMode]);
+  }, [anivaAvailability, currentEp]);
 
   const enComboByKey = useMemo(() => new Map(enCombos.map(c => [comboKey(c), c])), [enCombos]);
 
@@ -310,7 +325,25 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     genres,
   }), [animeId, animeTitle, coverImage, currentEp, genres]);
 
+  // Exact playhead for this episode, so a source/voice/language switch (a new
+  // stream, maybe a new player) continues from it instead of from 0:00.
+  const positionRef = useRef<{ key: string; t: number; d: number } | null>(null);
+  const episodeKey = `${animeId}:${currentEp}`;
+  const getStartAt = useCallback((): number | null => {
+    if (partyId) return null; // in a party the room decides where we are
+    const p = positionRef.current?.key === episodeKey ? positionRef.current : null;
+    if (p) return p.t >= 5 && !(p.d > 0 && p.t / p.d >= 0.9) ? p.t : null;
+    // From the saved progress: back up a few seconds for context.
+    return resumeAt !== null ? Math.max(0, resumeAt - 3) : null;
+  }, [partyId, episodeKey, resumeAt]);
+  const getStartAtRef = useRef(getStartAt);
+  useEffect(() => { getStartAtRef.current = getStartAt; }, [getStartAt]);
+
   // Save progress callback
+  const handlePositionLeave = useCallback((key: string, t: number, d: number) => {
+    positionRef.current = { key, t, d };
+  }, []);
+
   const handleProgress = useCallback((currentTime: number, duration: number) => {
     if (!duration || duration < 10) return;
     latestProgressRef.current = { currentTime, duration };
@@ -327,9 +360,9 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     fetch('/api/user/progress', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildProgressPayload(currentTime, duration)),
+      body: JSON.stringify({ ...buildProgressPayload(currentTime, duration), played_seconds: takePlayed() }),
     }).catch(() => {});
-  }, [animeId, currentEp, buildProgressPayload]);
+  }, [animeId, currentEp, buildProgressPayload, takePlayed]);
 
   // The periodic save above only fires every ~28s, so switching episodes,
   // navigating away in-app, or closing/backgrounding the tab mid-playback
@@ -341,7 +374,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     function flush() {
       const p = latestProgressRef.current;
       if (!p) return;
-      const payload = buildProgressPayload(p.currentTime, p.duration);
+      const payload = { ...buildProgressPayload(p.currentTime, p.duration), played_seconds: takePlayed() };
       const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       if (!navigator.sendBeacon('/api/user/progress', blob)) {
         fetch('/api/user/progress', {
@@ -365,7 +398,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [buildProgressPayload]);
+  }, [buildProgressPayload, takePlayed]);
 
   // Save language preference when it changes
   const langRef = useRef(lang);
@@ -446,6 +479,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       enCompletedPassesRef.current = 0;
       enFallbackRef.current = null;
       enDubResultsRef.current = [];
+      enUnsyncedResultsRef.current = [];
     }
 
     function commitWinner(result: Awaited<ReturnType<typeof probeCombo>>) {
@@ -473,6 +507,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       if (enCompletedPassesRef.current < enExpectedPassesRef.current) return;
       if (enFallbackRef.current) { commitWinner(enFallbackRef.current); return; }
       if (enDubResultsRef.current[0]) { commitWinner(enDubResultsRef.current[0]); return; }
+      if (enUnsyncedResultsRef.current[0]) { commitWinner(enUnsyncedResultsRef.current[0]); return; }
       setEnError(W.errNoSource);
       setEnProbing(false);
     }
@@ -481,7 +516,10 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     if (!toProbe.length) { finishPass(); return; }
     toProbe.forEach(c => enProbedKeysRef.current.add(comboKey(c)));
 
-    const preferredKey = preferredComboKeyRef.current;
+    // In a party a remembered MegaPlay preference doesn't count — it can't sync.
+    const inParty = partyModeRef.current;
+    const rememberedKey = preferredComboKeyRef.current;
+    const preferredKey = inParty && rememberedKey?.startsWith('megaplay') ? null : rememberedKey;
     const preferredCombo = preferredKey ? toProbe.find(c => comboKey(c) === preferredKey) : undefined;
     const others = preferredCombo ? toProbe.filter(c => c !== preferredCombo) : toProbe;
 
@@ -499,6 +537,11 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
         const result = await probeCombo(combo, animeId, currentEp);
         if (!result.streamUrl) return;
         recordAvailable(result);
+
+        if (inParty && combo.source === 'megaplay') {
+          enUnsyncedResultsRef.current.push(result);
+          return;
+        }
 
         if (combo.lang === 'dub') {
           enDubResultsRef.current.push(result);
@@ -531,7 +574,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- starts network probes; resets their loading state first
-    probeEnStreams([...MIRURO_COMBOS, ...(partyMode ? [] : MEGAPLAY_COMBOS)], true);
+    probeEnStreams([...MIRURO_COMBOS, ...MEGAPLAY_COMBOS], true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animeId, currentEp]);
 
@@ -761,11 +804,24 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   useEffect(() => {
     if (!isMegaplay) return;
     let completed = false;
+    let mpLast: { pos: number; wall: number } | null = null;
     function onMessage(e: MessageEvent) {
       if (!megaplayRef.current || e.source !== megaplayRef.current.contentWindow) return;
       let data: { event?: string; type?: string; time?: number; duration?: number; currentTime?: number } | null = null;
       try { data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
       if (!data || typeof data !== 'object') return;
+      // Watch-time stats: forward movement no faster than ~2× the wall clock
+      // between two reports is playback; anything else was a seek.
+      const pos = data.event === 'time' ? data.time : data.type === 'watching-log' ? data.currentTime : undefined;
+      if (typeof pos === 'number' && Number.isFinite(pos)) {
+        const wall = Date.now();
+        if (typeof data.duration === 'number') positionRef.current = { key: `${animeId}:${currentEp}`, t: pos, d: data.duration };
+        if (mpLast) {
+          const d = pos - mpLast.pos;
+          if (d > 0 && d <= ((wall - mpLast.wall) / 1000) * 2 + 0.5) handlePlayed(d);
+        }
+        mpLast = { pos, wall };
+      }
       if (data.event === 'time' && typeof data.time === 'number' && typeof data.duration === 'number') {
         handleProgress(data.time, data.duration);
       } else if (data.type === 'watching-log' && typeof data.currentTime === 'number' && typeof data.duration === 'number') {
@@ -779,7 +835,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [isMegaplay, handleProgress, hasNextEpisode, router, animeId, currentEp]);
+  }, [isMegaplay, handleProgress, handlePlayed, hasNextEpisode, router, animeId, currentEp]);
 
   function onNextEpisode() {
     router.push(`/watch/${animeId}?ep=${currentEp + 1}${partyQS}`);
@@ -814,13 +870,27 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     if (bufWantRef.current) reportBuffering(true);
   }, [partyStatus, reportBuffering]);
 
+  // Drift for the member list: sent at most once a second, and only when it
+  // visibly changed — the tick runs four times a second.
+  const driftSentRef = useRef<{ v: number | null; at: number }>({ v: null, at: 0 });
+  const reportDrift = useCallback((d: number | null) => {
+    const last = driftSentRef.current;
+    const now = Date.now();
+    const changed = (d === null) !== (last.v === null) || (d !== null && last.v !== null && Math.abs(d - last.v) >= 0.2);
+    if (!changed || (d !== null && last.v !== null && now - last.at < 1000)) return;
+    driftSentRef.current = { v: d, at: now };
+    void partySend({ type: 'sync', drift: d === null ? null : Math.round(d * 10) / 10 });
+  }, [partySend]);
+
   const { needsGesture, resume } = usePartyFollower({
-    enabled: partyLive && party.status !== 'connecting' && !!party.state,
+    // A host on MegaPlay drives the room from that player instead (see below).
+    enabled: partyLive && party.status !== 'connecting' && !!party.state && !(isMegaplay && isHost),
     playerRef,
     stateRef: party.stateRef,
     offsetRef: party.offsetRef,
     stateVersion: party.state,
     onBuffering: reportBuffering,
+    onDrift: reportDrift,
   });
 
   const handleUserControl = useCallback((c: UserControl) => {
@@ -893,27 +963,86 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       : hostTid != null && selectedTid != null && selectedTid !== hostTid && !loadingStream
   );
 
-  // Party started while MegaPlay was on screen: move to a syncable source.
-  // If none has answered yet, park on an empty player and keep watching
-  // the probe results instead of giving up.
-  const megaplayWantRef = useRef<'-sub' | '-dub' | null>(null);
+  // MegaPlay's iframe, driven through its own postMessage bridge (see
+  // megaplayBridge.ts). Guests' sync loop drives it like a <video>; the
+  // host's own clicks in it are read back and relayed to the room.
+  const mpBridgeRef = useRef<MegaplayBridge | null>(null);
+  const mpBoxRef = useRef<HTMLDivElement>(null);
+  const [mpAliveFor, setMpAliveFor] = useState<string | null>(null);
+  const [mpDeadFor, setMpDeadFor] = useState<string | null>(null);
   useEffect(() => {
-    if (!partyMode) { megaplayWantRef.current = null; return; }
-    if (activeKey?.startsWith('megaplay')) megaplayWantRef.current = activeKey.endsWith('-dub') ? '-dub' : '-sub';
-    else if (activeKey || !megaplayWantRef.current) return;
-    const want = megaplayWantRef.current!;
-    const usable = (k: string) => !k.startsWith('megaplay') && enAvailable.has(k) && enComboByKey.has(k);
-    const next = EN_PREFERRED_ORDER.find(k => usable(k) && k.endsWith(want)) ?? EN_PREFERRED_ORDER.find(usable);
-    if (next) {
-      megaplayWantRef.current = null;
-      setEnError(null);
-      selectEnStream(enComboByKey.get(next)!);
-    } else if (activeKey) {
-      setActiveKey(null);
-      setEnStreamUrl(null);
-      setEnError(strings.party.noMegaplay);
-    }
-  }, [partyMode, activeKey, enAvailable, enComboByKey, selectEnStream]);
+    const frame = megaplayRef.current;
+    if (!isMegaplay || !frame || !enStreamUrl) return;
+    const url = enStreamUrl;
+    const b = new MegaplayBridge(frame);
+    mpBridgeRef.current = b;
+    const handle: PlayerHandle = { get video() { return b; }, play: g => b.play(g) };
+    playerRef.current = handle;
+    const unsub = b.subscribe(() => setMpAliveFor(url));
+    // Resume on MP too: jump once its player has answered.
+    const startAt = getStartAtRef.current();
+    const unsubStart = startAt === null ? () => {} : b.subscribe(() => {
+      unsubStart();
+      b.currentTime = startAt;
+    });
+    const dead = setTimeout(() => { if (!b.hasSample) setMpDeadFor(url); }, 8000);
+    return () => {
+      unsub();
+      unsubStart();
+      clearTimeout(dead);
+      b.destroy();
+      if (mpBridgeRef.current === b) mpBridgeRef.current = null;
+      // VideoPlayer may already have claimed the ref again.
+      if (playerRef.current === handle) playerRef.current = null;
+    };
+  }, [isMegaplay, enStreamUrl]);
+  const mpUnsynced = isMegaplay && mpDeadFor === enStreamUrl && mpAliveFor !== enStreamUrl;
+
+  // Host on MegaPlay: play/pause/seek happen in their player, so watch the
+  // position and tell the room whenever it starts, stops or jumps (plus a
+  // refresh every 5 s so the room's clock doesn't drift from the real one).
+  // While the room waits for a buffering guest, the host's player is held
+  // too — that pause isn't the host's choice, so it isn't relayed.
+  const partyStateRef = party.stateRef;
+  useEffect(() => {
+    if (!isMegaplay || !isHost) return;
+    let last: { t: number; at: number; playing: boolean } | null = null;
+    let held = false;
+    let graceUntil = 0;
+    const iv = setInterval(() => {
+      const b = mpBridgeRef.current;
+      if (!b?.hasSample) return;
+      const now = Date.now();
+      const s = partyStateRef.current;
+      if (s && s.intentPlaying && s.waitingFor.length > 0) {
+        held = true;
+        if (!b.paused) b.pause(); // also undoes the host pressing play meanwhile
+        return;
+      }
+      if (held) {
+        held = false;
+        void b.play();
+        // It takes a moment to visibly move again — don't relay that as a pause.
+        graceUntil = now + 2000;
+        last = { t: b.currentTime, at: now, playing: true };
+        return;
+      }
+      if (now < graceUntil && !b.moving) return;
+      const t = b.currentTime;
+      const playing = b.moving;
+      const expected = last ? (last.playing ? last.t + (now - last.at) / 1000 : last.t) : 0;
+      if (!last || last.playing !== playing || Math.abs(t - expected) > 1 || (playing && now - last.at > 5000)) {
+        partyControl(playing, t);
+        last = { t, at: now, playing };
+      }
+    }, 250);
+    return () => clearInterval(iv);
+  }, [isMegaplay, isHost, partyControl, partyStateRef]);
+
+  function toggleMpFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void mpBoxRef.current?.requestFullscreen().catch(() => {});
+  }
 
   async function startParty() {
     setStarting(true);
@@ -940,6 +1069,12 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
 
   function leaveParty() {
     router.replace(`/watch/${animeId}?ep=${currentEp}`, { scroll: false });
+  }
+
+  // Host leaving (not ending): hand control to whoever's been here longest.
+  async function leaveAsHost() {
+    await partySend({ type: 'transfer' });
+    leaveParty();
   }
 
   async function endParty() {
@@ -1012,7 +1147,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       {/* Player */}
       <div className="overflow-hidden rounded-panel">
       {lang === 'en' ? (
-        <div className="relative">
+        <div ref={mpBoxRef} className="mp-box relative">
           {(enProbing || (loadingEn && !enStreamUrl)) && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-black">
               {SPINNER_LG}
@@ -1022,14 +1157,22 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
             // MegaPlay's own embed player — self-contained (its own controls,
             // subtitles, skip). Progress comes back via postMessage (see the
             // listener above); onFatalError/skip-times don't apply here.
-            <iframe
-              ref={megaplayRef}
-              key={enStreamUrl}
-              src={enStreamUrl}
-              allow="autoplay; fullscreen"
-              allowFullScreen
-              className="relative w-full aspect-video bg-black overflow-hidden rounded-panel border border-line"
-            />
+            // In a party their own fullscreen is off: it would cover our
+            // overlay — the overlay brings a fullscreen button instead.
+            <>
+              <iframe
+                ref={megaplayRef}
+                key={enStreamUrl}
+                src={enStreamUrl}
+                allow={partyLive ? 'autoplay' : 'autoplay; fullscreen'}
+                allowFullScreen={!partyLive}
+                className="relative w-full aspect-video bg-black overflow-hidden rounded-panel border border-line"
+              />
+              {partyLive && (
+                <PartyOverlay party={party} needsGesture={needsGesture} onResume={resume} controlsVisible
+                  unsynced={mpUnsynced} sourceMismatch={sourceMismatch} onToggleFullscreen={toggleMpFullscreen} />
+              )}
+            </>
           ) : (
             <VideoPlayer
               streamUrl={enStreamUrl}
@@ -1040,6 +1183,10 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
               onNextEpisode={onNextEpisode}
               hasNextEpisode={hasNextEpisode}
               onProgress={handleProgress}
+              onPlayed={handlePlayed}
+              getStartAt={getStartAt}
+              positionKey={episodeKey}
+              onPositionLeave={handlePositionLeave}
               initialSettings={initialVideoSettings}
               onSettingsChange={handleSettingsChange}
               onFatalError={handleEnFatalError}
@@ -1055,6 +1202,10 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
           onNextEpisode={onNextEpisode}
           hasNextEpisode={hasNextEpisode}
           onProgress={handleProgress}
+          onPlayed={handlePlayed}
+          getStartAt={getStartAt}
+          positionKey={episodeKey}
+          onPositionLeave={handlePositionLeave}
           initialSettings={initialVideoSettings}
           onSettingsChange={handleSettingsChange}
           {...partyProps}
@@ -1065,7 +1216,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       {belowPlayer}
 
       <PartyPanel partyId={partyId} party={party} inviteUrl={inviteUrl} starting={starting} startError={startError}
-        onStart={startParty} onLeave={leaveParty} onEnd={endParty} />
+        onStart={startParty} onLeave={isHost ? leaveAsHost : leaveParty} onEnd={endParty} />
 
       {/* Source panel — a party guest sees what the host picked but can't change it */}
       <section inert={locked}

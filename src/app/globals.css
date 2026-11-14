@@ -311,3 +311,7 @@ body::after {
     scroll-behavior: auto !important;
   }
 }
+
+/* MegaPlay iframe + party overlay taken fullscreen together (WatchClient). */
+.mp-box:fullscreen { background: #000; display: flex; align-items: center; }
+.mp-box:fullscreen iframe { height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; }

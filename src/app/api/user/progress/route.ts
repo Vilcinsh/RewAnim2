@@ -1,6 +1,6 @@
 import { auth } from '@/lib/auth';
 import {
-  upsertProgress, getWatchedEpisodes,
+  upsertProgress, addWatchTime, getWatchedEpisodes,
   getContinueWatching, getWatchHistory, getUserStats,
 } from '@/lib/db-progress';
 import { NextResponse } from 'next/server';
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const userId = Number(session.user.id);
   const body = await req.json();
-  const { anime_id, anime_title, cover_image, episode, watched_seconds, duration_seconds, genres } = body;
+  const { anime_id, anime_title, cover_image, episode, watched_seconds, duration_seconds, genres, played_seconds } = body;
   if (!anime_id || !episode) return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
   upsertProgress(
     userId,
@@ -46,5 +46,7 @@ export async function POST(req: Request) {
     Math.floor(Number(duration_seconds ?? 0)),
     Array.isArray(genres) ? genres : [],
   );
+  // Time actually played since the last save — feeds the weekly leaderboard.
+  if (played_seconds != null) addWatchTime(userId, Number(anime_id), Number(played_seconds));
   return NextResponse.json({ ok: true });
 }

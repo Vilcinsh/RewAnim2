@@ -64,58 +64,86 @@ export function useWatchParty(partyId: string | null) {
     }
 
     setStatus('connecting');
-    const es = new EventSource(`/api/party/${encodeURIComponent(partyId)}/events`);
     const timers = new Set<ReturnType<typeof setTimeout>>();
+    let es: EventSource | null = null;
+    let stopped = false;
     let ended = false;
-
-    es.addEventListener('init', e => {
-      const d = JSON.parse((e as MessageEvent).data);
-      sample(d.now);
-      meRef.current = d.you;
-      setMe(d.you);
-      setChat(d.chat ?? []);
-      applyState(d.state);
-      setStatus('live');
-    });
-    es.addEventListener('state', e => {
-      const d = JSON.parse((e as MessageEvent).data);
-      sample(d.now);
-      applyState(d.state);
-    });
-    es.addEventListener('chat', e => {
-      const msg = JSON.parse((e as MessageEvent).data) as ChatMessage;
-      setChat(c => [...c.slice(-99), msg]);
-    });
-    es.addEventListener('react', e => {
-      const d = JSON.parse((e as MessageEvent).data);
-      const r: FloatingReaction = {
-        id: d.id, emoji: d.emoji, name: d.name,
-        x: 4 + Math.random() * 30,
-        drift: (Math.random() - 0.5) * 60,
-        scale: 0.85 + Math.random() * 0.45,
-      };
-      setReactions(list => [...list.slice(-50), r]);
-      const t = setTimeout(() => {
-        timers.delete(t);
-        setReactions(list => list.filter(x => x.id !== r.id));
-      }, REACTION_MS);
+    let failures = 0;
+    const later = (fn: () => void, ms: number) => {
+      const t = setTimeout(() => { timers.delete(t); fn(); }, ms);
       timers.add(t);
-    });
-    es.addEventListener('closed', () => {
-      ended = true;
-      es.close();
-      setStatus('closed');
-    });
-    es.onerror = () => {
-      if (ended) return;
-      // A 404 (room gone, e.g. after a server restart) closes the source for
-      // good; a dropped connection leaves it retrying on its own.
-      if (es.readyState === EventSource.CLOSED) setStatus('missing');
-      else setStatus('reconnecting');
     };
+    const url = `/api/party/${encodeURIComponent(partyId)}`;
+
+    // EventSource gives up for good on *any* non-200 answer — a dev-server
+    // recompile, a proxy hiccup — not just a missing room. So on that, ask
+    // the server whether the room really is gone; only a 404 means it is.
+    async function onFatal() {
+      if (stopped || ended) return;
+      let gone = false;
+      try { gone = (await fetch(url, { cache: 'no-store' })).status === 404; } catch { /* offline: retry */ }
+      if (stopped) return;
+      if (gone) { setStatus('missing'); return; }
+      setStatus('reconnecting');
+      failures += 1;
+      later(connect, Math.min(10_000, 1000 * 2 ** Math.min(failures - 1, 4)));
+    }
+
+    function connect() {
+      if (stopped) return;
+      const src = new EventSource(`${url}/events`);
+      es = src;
+      src.addEventListener('init', e => {
+        failures = 0;
+        const d = JSON.parse((e as MessageEvent).data);
+        sample(d.now);
+        meRef.current = d.you;
+        setMe(d.you);
+        setChat(d.chat ?? []);
+        applyState(d.state);
+        setStatus('live');
+      });
+      // Keep-alive that also carries the server clock: more samples, better offset.
+      src.addEventListener('ping', e => {
+        try { sample(JSON.parse((e as MessageEvent).data).now); } catch { /* ignore */ }
+      });
+      src.addEventListener('state', e => {
+        const d = JSON.parse((e as MessageEvent).data);
+        sample(d.now);
+        applyState(d.state);
+      });
+      src.addEventListener('chat', e => {
+        const msg = JSON.parse((e as MessageEvent).data) as ChatMessage;
+        setChat(c => [...c.slice(-99), msg]);
+      });
+      src.addEventListener('react', e => {
+        const d = JSON.parse((e as MessageEvent).data);
+        const r: FloatingReaction = {
+          id: d.id, emoji: d.emoji, name: d.name,
+          x: 4 + Math.random() * 30,
+          drift: (Math.random() - 0.5) * 60,
+          scale: 0.85 + Math.random() * 0.45,
+        };
+        setReactions(list => [...list.slice(-50), r]);
+        later(() => setReactions(list => list.filter(x => x.id !== r.id)), REACTION_MS);
+      });
+      src.addEventListener('closed', () => {
+        ended = true;
+        src.close();
+        setStatus('closed');
+      });
+      src.onerror = () => {
+        if (ended || stopped) return;
+        // CONNECTING: a dropped connection the browser is already retrying.
+        if (src.readyState === EventSource.CLOSED) { src.close(); void onFatal(); }
+        else setStatus('reconnecting');
+      };
+    }
+    connect();
 
     return () => {
-      es.close();
+      stopped = true;
+      es?.close();
       timers.forEach(clearTimeout);
     };
   }, [partyId, sample, applyState]);
@@ -150,7 +178,8 @@ export function useWatchParty(partyId: string | null) {
     }
     pendingControlsRef.current += 1;
     lastControlRef.current = Date.now();
-    send({ type: 'control', playing, position }).finally(() => {
+    // `at` (server clock): lets the server add the time this spent in flight.
+    send({ type: 'control', playing, position, at: Date.now() + offsetRef.current }).finally(() => {
       pendingControlsRef.current -= 1;
       lastControlRef.current = Date.now();
     });

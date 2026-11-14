@@ -2,7 +2,8 @@ import { auth } from '@/lib/auth';
 import { getRoom, joinRoom } from '@/lib/party';
 import { NextResponse } from 'next/server';
 
-const PING_MS = 15_000;
+/** Keep-alive + server clock sample for the client's offset estimate. */
+const PING_MS = 5_000;
 
 // Server-Sent Events stream for one party. Being connected here is what
 // makes someone a member — the member list is just the open connections.
@@ -36,7 +37,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         close: () => cleanup(),
       });
       // Keeps proxies from timing the connection out.
-      const ping = setInterval(() => write(`: ping\n\n`), PING_MS);
+      const ping = setInterval(() => write(`event: ping\ndata: {"now":${Date.now()}}\n\n`), PING_MS);
 
       cleanup = () => {
         clearInterval(ping);

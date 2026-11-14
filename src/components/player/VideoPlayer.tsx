@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState, useEffect, useCallback, useImperativeHandle } from 'react';
+import { formatClockTime } from '@/lib/party-format';
 import Hls from 'hls.js';
 
 export type TimeRange = { start: number; end: number };
@@ -12,11 +13,26 @@ type Settings = {
   speed: number;
 };
 
+/** The slice of a <video> a watch party reads and drives. MegaPlay's iframe adapter implements it too. */
+export type SyncTarget = {
+  currentTime: number;
+  readonly duration: number;
+  readonly paused: boolean;
+  readonly seeking: boolean;
+  readonly readyState: number;
+  readonly ended: boolean;
+  playbackRate: number;
+  pause(): void;
+  /** Can't change speed, only jump — so sync needs a looser tolerance. */
+  readonly coarse?: boolean;
+};
+
 /** What a watch party needs to drive the player from outside. */
 export type PlayerHandle = {
-  readonly video: HTMLVideoElement | null;
-  /** play(), falling back to muted if the browser blocks sound. Resolves false if still blocked. */
-  play: () => Promise<boolean>;
+  readonly video: SyncTarget | null;
+  /** play(), falling back to muted if the browser blocks sound. Resolves false if still blocked.
+   *  `gesture`: called from a real click. */
+  play: (gesture?: boolean) => Promise<boolean>;
 };
 
 export type UserControl = { playing: boolean; position: number };
@@ -36,6 +52,14 @@ type Props = {
   onNextEpisode?: () => void;
   hasNextEpisode?: boolean;
   onProgress?: (currentTime: number, duration: number) => void;
+  /** Seconds of video actually played since the last call (seeks don't count). */
+  onPlayed?: (seconds: number) => void;
+  /** Asked each time a stream loads: where to start it (seconds), or null for the beginning. */
+  getStartAt?: () => number | null;
+  /** Identifies what's playing (e.g. anime + episode); handed back with the position on leave. */
+  positionKey?: string;
+  /** A stream is being replaced or the player unmounts: here's where it was. */
+  onPositionLeave?: (key: string, time: number, duration: number) => void;
   initialSettings?: Partial<Settings>;
   onSettingsChange?: (s: Settings) => void;
   onFatalError?: () => void;
@@ -101,6 +125,10 @@ export default function VideoPlayer({
   onNextEpisode,
   hasNextEpisode,
   onProgress,
+  onPlayed,
+  getStartAt,
+  positionKey = '',
+  onPositionLeave,
   initialSettings,
   onSettingsChange,
   onFatalError,
@@ -168,6 +196,23 @@ export default function VideoPlayer({
   const [selectedSubtitle, setSelectedSubtitle] = useState<number>(subtitles.length > 0 ? 0 : -1);
 
   useEffect(() => { onProgressRef.current = onProgress; }, [onProgress]);
+  const onPlayedRef = useRef(onPlayed);
+  useEffect(() => { onPlayedRef.current = onPlayed; }, [onPlayed]);
+  const lastPlayheadRef = useRef<number | null>(null);
+  const getStartAtRef = useRef(getStartAt);
+  useEffect(() => { getStartAtRef.current = getStartAt; }, [getStartAt]);
+  const positionKeyRef = useRef(positionKey);
+  useEffect(() => { positionKeyRef.current = positionKey; }, [positionKey]);
+  const onPositionLeaveRef = useRef(onPositionLeave);
+  useEffect(() => { onPositionLeaveRef.current = onPositionLeave; }, [onPositionLeave]);
+  /** Start position still to apply once the (native) stream's metadata is in. */
+  const pendingStartRef = useRef<number | null>(null);
+  const [resumedAt, setResumedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (resumedAt === null) return;
+    const id = setTimeout(() => setResumedAt(null), 6000);
+    return () => clearTimeout(id);
+  }, [resumedAt]);
   useEffect(() => { onSettingsChangeRef.current = onSettingsChange; }, [onSettingsChange]);
   useEffect(() => { onFatalErrorRef.current = onFatalError; }, [onFatalError]);
   const onUserControlRef = useRef(onUserControl);
@@ -483,8 +528,19 @@ export default function VideoPlayer({
     setSubtitleOptions(subtitles.map((sub, index) => ({ id: index, label: sub.label, lang: sub.lang })));
     networkRetriesRef.current = 0;
     mediaRetriesRef.current = 0;
+    lastPlayheadRef.current = null;
+    setResumedAt(null);
 
     if (!streamUrl) return;
+
+    // Resume point: the saved spot for this episode, or where the previous
+    // source/voice was when it got switched.
+    const startAt = getStartAtRef.current?.() ?? null;
+    pendingStartRef.current = startAt;
+    // Pinned now: by the time this stream is torn down the page may already
+    // show another episode, and its position must not be filed under that.
+    const loadedKey = positionKeyRef.current;
+    if (startAt !== null && startAt >= 30) setResumedAt(startAt);
 
     if (streamType === 'mp4') {
       // Direct file — native <video> playback uses the browser's built-in
@@ -502,7 +558,9 @@ export default function VideoPlayer({
         activateSubtitleTrack(selectedSubtitleRef.current);
       }, 500);
     } else if (Hls.isSupported()) {
+      pendingStartRef.current = null; // hls.js starts there itself
       const hls = new Hls({
+        startPosition: startAt ?? -1,
         enableWorker: true,
         backBufferLength: 60,
         maxBufferLength: 30,
@@ -620,6 +678,10 @@ export default function VideoPlayer({
     }
 
     return () => {
+      // Hand the exact position over before this stream goes away, so a
+      // source/voice/language switch can carry on from it.
+      if (v.currentTime > 0 && v.duration > 0) onPositionLeaveRef.current?.(loadedKey, v.currentTime, v.duration);
+
       cueCleanupRef.current?.();
       cueCleanupRef.current = null;
 
@@ -842,6 +904,15 @@ export default function VideoPlayer({
 
     const t = v.currentTime;
 
+    // Watch-time stats: count only ordinary forward playback between two
+    // updates (they come ~4×/s), so a seek or a jump doesn't add anything.
+    const prevT = lastPlayheadRef.current;
+    lastPlayheadRef.current = t;
+    if (prevT !== null && !v.paused && !v.seeking) {
+      const d = t - prevT;
+      if (d > 0 && d < 1.5) onPlayedRef.current?.(d);
+    }
+
     if (!isDragging.current) {
       setCurrentTime(t);
     }
@@ -920,6 +991,9 @@ export default function VideoPlayer({
         onLoadedMetadata={() => {
           const v = videoRef.current!;
           setDuration(v.duration);
+          const start = pendingStartRef.current;
+          pendingStartRef.current = null;
+          if (start !== null && Number.isFinite(v.duration) && start < v.duration - 10) v.currentTime = start;
           v.volume = volume;
           v.muted = muted;
           v.playbackRate = settingsRef.current.speed;
@@ -1053,6 +1127,17 @@ export default function VideoPlayer({
       )}
 
       {/* Nākamā epizode */}
+      {resumedAt !== null && (
+        <div data-no-video-toggle className="absolute left-1/2 top-4 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-black/75 py-1.5 pl-4 pr-1.5 text-[13px] text-white backdrop-blur-sm">
+          <span>Resumed at {formatClockTime(resumedAt)}</span>
+          <button type="button"
+            onClick={() => { seekTo(0); setResumedAt(null); }}
+            className="rounded-full bg-white/15 px-3 py-1 font-semibold transition-colors hover:bg-[var(--primary)]">
+            Start over
+          </button>
+        </div>
+      )}
+
       {typeof overlay === 'function' ? overlay({ controlsVisible: ctrlVisible }) : overlay}
 
       {nextEpCount !== null && hasNextEpisode && (

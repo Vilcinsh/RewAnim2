@@ -1,6 +1,7 @@
 import { auth } from '@/lib/auth';
 import { redirect } from 'next/navigation';
-import { getWeeklyTopWatchers, getWeeklyTopAnime } from '@/lib/db-progress';
+import { getWeeklyTopWatchers, getWeeklyTopAnime, weeklyStatsRange } from '@/lib/db-progress';
+import { SITE_TZ } from '@/lib/time';
 import Image from 'next/image';
 import Link from 'next/link';
 
@@ -17,12 +18,15 @@ export default async function StatsPage() {
 
   const topWatchers = getWeeklyTopWatchers(10);
   const topAnime = getWeeklyTopAnime(20);
+  const fmtDay = (d: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: SITE_TZ })
+    .format(new Date(`${d}T12:00:00Z`));
+  const [from, to] = weeklyStatsRange();
 
   return (
     <div className="container mx-auto px-4 pt-20 pb-8 max-w-5xl">
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-[var(--foreground)]">Weekly Leaderboard</h1>
-        <p className="text-sm text-[var(--foreground)]/40 mt-1">Last 7 days statistics</p>
+        <p className="text-sm text-[var(--foreground)]/40 mt-1">{fmtDay(from)} – {fmtDay(to)} · time actually watched · updates daily</p>
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">

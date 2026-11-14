@@ -16,7 +16,14 @@ export type PartySource =
   | { lang: 'ru'; tid: number | null }
   | { lang: 'en'; key: string | null };
 
-export type PartyMember = { id: string; name: string; buffering: boolean; isHost: boolean };
+export type PartyMember = {
+  id: string;
+  name: string;
+  buffering: boolean;
+  isHost: boolean;
+  /** Seconds ahead (+) / behind (−) the room, as last reported; null = unknown. */
+  drift: number | null;
+};
 
 export type PartyState = {
   id: string;
@@ -32,6 +39,9 @@ export type PartyState = {
   position: number;
   at: number;
   hostOnline: boolean;
+  /** Server time the host dropped off; control passes on HOST_HANDOFF_MS later. */
+  hostAwaySince: number | null;
+  handoffMs: number;
   waitingFor: string[];
   members: PartyMember[];
 };
@@ -51,6 +61,9 @@ type Member = {
   /** Reaction token bucket — lets people spam a burst, not flood forever. */
   reactTokens: number;
   reactAt: number;
+  /** First joined — who gets control next if the host disappears. */
+  joinedAt: number;
+  drift: number | null;
 };
 
 type Room = {
@@ -67,6 +80,7 @@ type Room = {
   subs: Set<Subscriber>;
   chat: ChatMessage[];
   emptySince: number | null;
+  hostAwaySince: number | null;
 };
 
 /** Stop waiting for someone who has been buffering longer than this. */
@@ -77,9 +91,12 @@ const CHAT_HISTORY = 50;
 const CHAT_MAX_LEN = 300;
 const REACT_BURST = 12;
 const REACT_PER_SEC = 6;
+/** Host gone this long → the longest-present guest takes over. */
+const HOST_HANDOFF_MS = 30_000;
 
 // Survives dev-mode hot reloads, which re-evaluate this module.
 const g = globalThis as unknown as { __partyRooms?: Map<string, Room>; __partyGc?: ReturnType<typeof setInterval> };
+const onlineMembers = (r: Room) => [...r.members.values()].filter(m => m.conns > 0);
 const rooms: Map<string, Room> = (g.__partyRooms ??= new Map());
 
 function isBuffering(m: Member, now: number) {
@@ -107,7 +124,7 @@ function recompute(r: Room, now: number): boolean {
 }
 
 function snapshot(r: Room, now: number): PartyState {
-  const online = [...r.members.values()].filter(m => m.conns > 0);
+  const online = onlineMembers(r);
   return {
     id: r.id,
     hostId: r.hostId,
@@ -119,9 +136,14 @@ function snapshot(r: Room, now: number): PartyState {
     position: r.position,
     at: r.at,
     hostOnline: online.some(m => m.id === r.hostId),
+    hostAwaySince: r.hostAwaySince ?? null,
+    handoffMs: HOST_HANDOFF_MS,
     waitingFor: online.filter(m => isBuffering(m, now)).map(m => m.name),
     members: online
-      .map(m => ({ id: m.id, name: m.name, buffering: isBuffering(m, now), isHost: m.id === r.hostId }))
+      .map(m => ({
+        id: m.id, name: m.name, buffering: isBuffering(m, now), isHost: m.id === r.hostId,
+        drift: m.drift ?? null,
+      }))
       .sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.name.localeCompare(b.name)),
   };
 }
@@ -135,6 +157,17 @@ function broadcastState(r: Room) {
   emit(r, 'state', { state: snapshot(r, now), now });
 }
 
+/** Hand control to `toId`, or to whoever has been here longest. */
+function promote(r: Room, toId?: string): boolean {
+  const next = toId
+    ? r.members.get(toId)
+    : onlineMembers(r).filter(m => m.id !== r.hostId).sort((a, b) => a.joinedAt - b.joinedAt)[0];
+  if (!next || next.conns === 0 || next.id === r.hostId) return false;
+  r.hostId = next.id;
+  r.hostAwaySince = null;
+  return true;
+}
+
 function closeRoom(r: Room) {
   rooms.delete(r.id);
   emit(r, 'closed', { now: Date.now() });
@@ -143,12 +176,17 @@ function closeRoom(r: Room) {
 }
 
 // One timer for everything: lets a stuck buffering viewer time out (so the
-// room resumes) and cleans up abandoned rooms.
-g.__partyGc ??= setInterval(() => {
+// room resumes), passes control on from a vanished host, and cleans up
+// abandoned rooms. Replaced on every module load, so a dev hot reload
+// doesn't leave the old version of this code running.
+if (g.__partyGc) clearInterval(g.__partyGc);
+g.__partyGc = setInterval(() => {
   const now = Date.now();
   for (const r of rooms.values()) {
     if (r.emptySince && now - r.emptySince > EMPTY_ROOM_TTL_MS) { closeRoom(r); continue; }
-    if (recompute(r, now)) broadcastState(r);
+    let changed = recompute(r, now);
+    if (r.hostAwaySince && now - r.hostAwaySince > HOST_HANDOFF_MS && promote(r)) changed = true;
+    if (changed) broadcastState(r);
   }
 }, 1000);
 g.__partyGc.unref?.();
@@ -199,6 +237,7 @@ export function createRoom(opts: {
     subs: new Set(),
     chat: [],
     emptySince: now,
+    hostAwaySince: null,
   });
   return id;
 }
@@ -208,12 +247,16 @@ export function joinRoom(r: Room, user: { id: string; name: string }, sub: Subsc
   const now = Date.now();
   let m = r.members.get(user.id);
   if (!m) {
-    m = { id: user.id, name: user.name, conns: 0, buffering: false, bufferingSince: 0, lastChat: 0, reactTokens: REACT_BURST, reactAt: now };
+    m = {
+      id: user.id, name: user.name, conns: 0, buffering: false, bufferingSince: 0, lastChat: 0,
+      reactTokens: REACT_BURST, reactAt: now, joinedAt: now, drift: null,
+    };
     r.members.set(user.id, m);
   }
   m.conns += 1;
   r.subs.add(sub);
   r.emptySince = null;
+  if (user.id === r.hostId) r.hostAwaySince = null;
 
   sub.send('init', { state: snapshot(r, now), chat: r.chat, you: user.id, now });
   broadcastState(r);
@@ -224,7 +267,11 @@ export function joinRoom(r: Room, user: { id: string; name: string }, sub: Subsc
     left = true;
     r.subs.delete(sub);
     m.conns = Math.max(0, m.conns - 1);
-    if (m.conns === 0) m.buffering = false;
+    if (m.conns === 0) {
+      m.buffering = false;
+      m.drift = null;
+      if (m.id === r.hostId) r.hostAwaySince = Date.now();
+    }
     if (r.subs.size === 0) r.emptySince = Date.now();
     if (!rooms.has(r.id)) return;
     recompute(r, Date.now());
@@ -233,7 +280,9 @@ export function joinRoom(r: Room, user: { id: string; name: string }, sub: Subsc
 }
 
 export type PartyAction =
-  | { type: 'control'; playing: boolean; position: number }
+  | { type: 'control'; playing: boolean; position: number; at?: number }
+  | { type: 'transfer'; to?: string }
+  | { type: 'sync'; drift: number | null }
   | { type: 'media'; animeId: number; ep: number; source: PartySource }
   | { type: 'buffering'; value: boolean }
   | { type: 'chat'; text: string }
@@ -262,7 +311,11 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       if (!isHost) return hostOnly();
       if (typeof a.playing !== 'boolean' || !Number.isFinite(a.position)) break;
       settle(r, now);
-      r.position = Math.max(0, a.position);
+      // The host was already playing while this request travelled — count
+      // that time (sanity-capped) so guests don't start behind.
+      const inFlight = a.playing && typeof a.at === 'number' && Number.isFinite(a.at)
+        ? Math.min(2, Math.max(0, (now - a.at) / 1000)) : 0;
+      r.position = Math.max(0, a.position + inFlight);
       r.intentPlaying = a.playing;
       recompute(r, now);
       broadcastState(r);
@@ -314,6 +367,23 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       if (m.reactTokens < 1) return { ok: true }; // over the limit: dropped quietly
       m.reactTokens -= 1;
       emit(r, 'react', { id: randomBytes(4).toString('hex'), emoji: a.emoji, name: m.name, userId });
+      return { ok: true };
+    }
+    case 'transfer': {
+      if (!isHost) return hostOnly();
+      if (a.to !== undefined && typeof a.to !== 'string') break;
+      if (!promote(r, a.to)) return { ok: false, status: 409, error: 'Nobody to hand over to' };
+      broadcastState(r);
+      return { ok: true };
+    }
+    case 'sync': {
+      const d = a.drift === null ? null : Number(a.drift);
+      if (d !== null && !Number.isFinite(d)) break;
+      const next = d === null ? null : Math.round(Math.max(-600, Math.min(600, d)) * 10) / 10;
+      const prev = m.drift ?? null;
+      m.drift = next;
+      // Only worth a broadcast when it visibly changes.
+      if ((prev === null) !== (next === null) || (prev !== null && next !== null && Math.abs(prev - next) >= 0.2)) broadcastState(r);
       return { ok: true };
     }
     case 'end': {

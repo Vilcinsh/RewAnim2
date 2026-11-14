@@ -3,6 +3,12 @@
 
 export const SITE_TZ = 'Europe/Riga';
 
+/** "2026-11-14" in the site's timezone; `offsetDays` = -1 for yesterday, etc. */
+export function siteDay(offsetDays = 0, tz = SITE_TZ): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date(Date.now() + offsetDays * 86_400_000));
+}
+
 function tzOffsetSeconds(unix: number, tz: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz, hourCycle: 'h23',

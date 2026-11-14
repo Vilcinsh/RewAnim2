@@ -5,21 +5,6 @@ import { NextRequest, NextResponse } from 'next/server';
 const BASE = 'https://megaplay.buzz';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';
 
-// MegaPlay's own embed player, used directly via iframe — not scraped or
-// decrypted. Their getSources response returns an AES-encrypted "enc" blob
-// (the same MegaCloud scheme HiAnime's embeds use) instead of a plain
-// stream URL, and decrypting that ourselves would put us in the same
-// position as the aniwatch-api project Crunchyroll DMCA'd. Embedding their
-// public player is exactly what they document as the intended integration
-// for third-party sites ("Your website isn't based on Aniwatch or
-// HiAnime? No problem — you can still access our server videos by MAL or
-// AniList using the endpoints above"), so their own infrastructure does the
-// decryption, not ours.
-//
-// Not every anime/episode is mapped to an AniList id yet — an unmapped
-// combo serves a disguised error page at HTTP 200 (their own "File not
-// found" markup, class="error-container"), not a real error status, so the
-// only way to know is to check the body before offering it as an option.
 type CacheEntry = { ok: boolean; ts: number };
 const cache = new Map<string, CacheEntry>();
 const CACHE_TTL = 10 * 60 * 1000;

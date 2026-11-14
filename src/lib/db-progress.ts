@@ -1,4 +1,5 @@
 import getDb from './db';
+import { siteDay } from './time';
 
 export type UserPreferences = {
   language: 'ru' | 'en';
@@ -47,13 +48,6 @@ export type TopWatcher = {
 };
 
 export type TopAnime = {
-  animeId: number;
-  animeTitle: string;
-  coverImage: string;
-  viewerCount: number;
-};
-
-export type OthersItem = {
   animeId: number;
   animeTitle: string;
   coverImage: string;
@@ -307,62 +301,91 @@ export function getWatchedAnimeIds(userId: number): number[] {
   return rows.map(r => r.anime_id);
 }
 
-export function getWeeklyTopWatchers(limit = 10): TopWatcher[] {
+// ── Weekly leaderboard ──────────────────────────────────────────────────
+// Built from watch_time over the last 7 *complete* days (Europe/Riga), and
+// worked out once per day: the first request after midnight recomputes it,
+// everyone else gets the same snapshot until the next day. Today's watching
+// shows up tomorrow.
+
+const LEADERBOARD_SIZE = 100;
+const MAX_REPORT_S = 300;
+const statsMemo = globalThis as unknown as {
+  __weeklyStats?: { day: string; watchers: TopWatcher[]; anime: TopAnime[] };
+  __watchTimeLastAt?: Map<number, number>;
+};
+
+function weeklyStats() {
+  const today = siteDay();
+  const memo = statsMemo.__weeklyStats;
+  if (memo?.day === today) return memo;
+
   const db = getDb();
-  const rows = db.prepare(`
-    SELECT wh.user_id, u.username,
-      SUM(wh.watched_seconds) as total_seconds,
-      COUNT(DISTINCT wh.anime_id) as anime_count
-    FROM watch_history wh
-    JOIN users u ON u.id = wh.user_id
-    WHERE wh.updated_at > datetime('now', '-7 days')
-    GROUP BY wh.user_id
+  const from = siteDay(-7);
+  const to = siteDay(-1);
+  const watchers = (db.prepare(`
+    SELECT wt.user_id, u.username,
+      SUM(wt.seconds) AS total_seconds,
+      COUNT(DISTINCT wt.anime_id) AS anime_count
+    FROM watch_time wt
+    JOIN users u ON u.id = wt.user_id
+    WHERE wt.day BETWEEN ? AND ?
+    GROUP BY wt.user_id
+    HAVING total_seconds >= 60
     ORDER BY total_seconds DESC
     LIMIT ?
-  `).all(limit) as { user_id: number; username: string; total_seconds: number; anime_count: number }[];
-  return rows.map(r => ({
-    userId: r.user_id,
-    username: r.username,
-    totalSeconds: r.total_seconds,
-    animeCount: r.anime_count,
-  }));
+  `).all(from, to, LEADERBOARD_SIZE) as { user_id: number; username: string; total_seconds: number; anime_count: number }[])
+    .map(r => ({ userId: r.user_id, username: r.username, totalSeconds: r.total_seconds, animeCount: r.anime_count }));
+
+  // Title/cover come from the newest history row for that anime.
+  const anime = (db.prepare(`
+    SELECT wt.anime_id,
+      COUNT(DISTINCT wt.user_id) AS viewer_count,
+      SUM(wt.seconds) AS total_seconds,
+      (SELECT h.anime_title FROM watch_history h WHERE h.anime_id = wt.anime_id ORDER BY h.updated_at DESC LIMIT 1) AS anime_title,
+      (SELECT h.cover_image FROM watch_history h WHERE h.anime_id = wt.anime_id ORDER BY h.updated_at DESC LIMIT 1) AS cover_image
+    FROM watch_time wt
+    WHERE wt.day BETWEEN ? AND ?
+    GROUP BY wt.anime_id
+    HAVING total_seconds >= 60
+    ORDER BY viewer_count DESC, total_seconds DESC
+    LIMIT ?
+  `).all(from, to, LEADERBOARD_SIZE) as { anime_id: number; viewer_count: number; anime_title: string | null; cover_image: string | null }[])
+    .map(r => ({ animeId: r.anime_id, animeTitle: r.anime_title ?? `#${r.anime_id}`, coverImage: r.cover_image ?? '', viewerCount: r.viewer_count }));
+
+  const next = { day: today, watchers, anime };
+  statsMemo.__weeklyStats = next;
+  return next;
+}
+
+export function getWeeklyTopWatchers(limit = 10): TopWatcher[] {
+  return weeklyStats().watchers.slice(0, limit);
 }
 
 export function getWeeklyTopAnime(limit = 20): TopAnime[] {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT anime_id, anime_title, cover_image,
-      COUNT(DISTINCT user_id) as viewer_count
-    FROM watch_history
-    WHERE updated_at > datetime('now', '-7 days')
-    GROUP BY anime_id
-    ORDER BY viewer_count DESC, SUM(watched_seconds) DESC
-    LIMIT ?
-  `).all(limit) as { anime_id: number; anime_title: string; cover_image: string; viewer_count: number }[];
-  return rows.map(r => ({
-    animeId: r.anime_id,
-    animeTitle: r.anime_title,
-    coverImage: r.cover_image,
-    viewerCount: r.viewer_count,
-  }));
+  return weeklyStats().anime.slice(0, limit);
 }
 
-export function getOthersWatching(excludeUserId: number, limit = 20): OthersItem[] {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT anime_id, anime_title, cover_image,
-      COUNT(DISTINCT user_id) as viewer_count
-    FROM watch_history
-    WHERE updated_at > datetime('now', '-2 days')
-      AND user_id != ?
-    GROUP BY anime_id
-    ORDER BY viewer_count DESC, MAX(updated_at) DESC
-    LIMIT ?
-  `).all(excludeUserId, limit) as { anime_id: number; anime_title: string; cover_image: string; viewer_count: number }[];
-  return rows.map(r => ({
-    animeId: r.anime_id,
-    animeTitle: r.anime_title,
-    coverImage: r.cover_image,
-    viewerCount: r.viewer_count,
-  }));
+/** The window the leaderboard covers, e.g. ["2026-11-07", "2026-11-13"]. */
+export function weeklyStatsRange(): [string, string] {
+  return [siteDay(-7), siteDay(-1)];
+}
+
+/**
+ * Add seconds actually played. Capped by wall-clock time since this user's
+ * last report (2× for sped-up playback), so two tabs playing at once — or a
+ * forged request — can't count more time than has really passed.
+ */
+export function addWatchTime(userId: number, animeId: number, seconds: number): void {
+  if (!Number.isFinite(seconds) || seconds <= 0) return;
+  const now = Date.now();
+  const lastAt = (statsMemo.__watchTimeLastAt ??= new Map());
+  const prev = lastAt.get(userId);
+  const allowance = prev === undefined ? MAX_REPORT_S : ((now - prev) / 1000) * 2 + 5;
+  const add = Math.floor(Math.min(seconds, allowance, MAX_REPORT_S));
+  lastAt.set(userId, now);
+  if (add <= 0) return;
+  getDb().prepare(`
+    INSERT INTO watch_time (user_id, day, anime_id, seconds) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, day, anime_id) DO UPDATE SET seconds = seconds + excluded.seconds
+  `).run(userId, siteDay(), animeId, add);
 }

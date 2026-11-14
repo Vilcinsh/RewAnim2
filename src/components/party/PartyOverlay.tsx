@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { strings } from '@/lib/strings';
 import { PARTY_REACTIONS } from '@/lib/party-shared';
+import { formatClockTime } from '@/lib/party-format';
 import ReactionButton from './ReactionButton';
-import type { WatchParty } from './useWatchParty';
+import { expectedPosition, type WatchParty } from './useWatchParty';
 
 const P = strings.party;
 
@@ -16,13 +17,37 @@ type Props = {
   controlsVisible: boolean;
   /** This viewer isn't on the host's exact source, so timestamps won't line up. */
   sourceMismatch?: boolean;
+  /** MegaPlay's bridge isn't answering, so we can't drive it: show where the host is instead. */
+  unsynced?: boolean;
+  /** Over an iframe, which can't host our controls: we bring our own fullscreen button. */
+  onToggleFullscreen?: () => void;
 };
 
 // Drawn inside the video player so reactions, the emoji picker and
 // "waiting for…" stay visible in fullscreen. Only its own buttons catch clicks.
-export default function PartyOverlay({ party, needsGesture, onResume, controlsVisible, sourceMismatch }: Props) {
-  const { state, status, reactions, isHost, send } = party;
+export default function PartyOverlay({ party, needsGesture, onResume, controlsVisible, sourceMismatch, unsynced, onToggleFullscreen }: Props) {
+  const { state, status, reactions, isHost, send, stateRef, offsetRef } = party;
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [hostPos, setHostPos] = useState<number | null>(null);
+  // Server-clock "now", ticking only while the host-handoff countdown shows.
+  const [serverNow, setServerNow] = useState(0);
+  const counting = !!state?.hostAwaySince && !state.hostOnline;
+  useEffect(() => {
+    if (!counting) return;
+    const iv = setInterval(() => setServerNow(Date.now() + offsetRef.current), 200);
+    return () => clearInterval(iv);
+  }, [counting, offsetRef]);
+
+  useEffect(() => {
+    if (!unsynced || isHost) return;
+    const update = () => {
+      const s = stateRef.current;
+      setHostPos(s ? expectedPosition(s, offsetRef.current) : null);
+    };
+    update();
+    const iv = setInterval(update, 1000);
+    return () => clearInterval(iv);
+  }, [unsynced, isHost, stateRef, offsetRef]);
 
   function react(emoji: string) {
     void send({ type: 'react', emoji });
@@ -49,7 +74,12 @@ export default function PartyOverlay({ party, needsGesture, onResume, controlsVi
   else if (status === 'reconnecting') pill = P.reconnecting;
   else if (state) {
     if (state.waitingFor.length) pill = P.waitingFor(state.waitingFor);
-    else if (!state.hostOnline && !isHost) pill = P.hostOffline;
+    else if (!state.hostOnline && !isHost) {
+      const left = state.hostAwaySince && serverNow
+        ? Math.max(0, Math.ceil((state.hostAwaySince + state.handoffMs - serverNow) / 1000)) : null;
+      pill = left !== null ? `${P.hostOffline} · ${P.handoffIn(left)}` : P.hostOffline;
+    }
+    else if (unsynced) pill = isHost ? P.mpHost : P.mpGuest(formatClockTime(hostPos ?? state.position), state.playing);
     else if (sourceMismatch) pill = P.sourceMismatch;
     else if (!state.intentPlaying && !isHost) pill = P.pausedByHost;
   }
@@ -82,6 +112,14 @@ export default function PartyOverlay({ party, needsGesture, onResume, controlsVi
         </div>
       ))}
 
+      {onToggleFullscreen && (
+        // Invisible, sitting exactly on MP's own fullscreen icon (bottom-right
+        // of their control bar): their icon shows through, the click is ours —
+        // so fullscreen takes the overlay along instead of only their iframe.
+        <button type="button" onClick={onToggleFullscreen} aria-label={P.fullscreen} title={P.fullscreen}
+          className="pointer-events-auto absolute bottom-[3px] right-[10px] h-10 w-11 rounded-md transition-colors hover:bg-white/10" />
+      )}
+
       {showPicker && (
         <div data-no-video-toggle className="pointer-events-auto absolute bottom-[92px] right-3 flex flex-col items-end gap-2">
           {pickerOpen && (
@@ -93,12 +131,14 @@ export default function PartyOverlay({ party, needsGesture, onResume, controlsVi
               ))}
             </div>
           )}
-          <button type="button" onClick={() => setPickerOpen(o => !o)} aria-expanded={pickerOpen} aria-label={P.reactions}
-            className={`flex h-10 w-10 items-center justify-center rounded-full border text-xl text-white backdrop-blur-sm transition-colors ${
-              pickerOpen ? 'border-[var(--primary)] bg-[var(--primary)]/30' : 'border-white/15 bg-black/70 hover:bg-black/85'
-            }`}>
-            {pickerOpen ? '×' : '😂'}
-          </button>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setPickerOpen(o => !o)} aria-expanded={pickerOpen} aria-label={P.reactions}
+              className={`flex h-10 w-10 items-center justify-center rounded-full border text-xl text-white backdrop-blur-sm transition-colors ${
+                pickerOpen ? 'border-[var(--primary)] bg-[var(--primary)]/30' : 'border-white/15 bg-black/70 hover:bg-black/85'
+              }`}>
+              {pickerOpen ? '×' : '😂'}
+            </button>
+          </div>
         </div>
       )}
     </div>
