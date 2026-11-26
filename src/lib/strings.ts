@@ -116,6 +116,10 @@ export const strings = {
   },
 
   watch: {
+    nextEpisode: 'Next episode',
+    nextIn: (s: number) => `Next episode in ${s}s`,
+    playNext: 'Play',
+    cancel: 'Cancel',
     audio: 'Audio',
     russian: 'Russian',
     english: 'English',
@@ -273,6 +277,8 @@ export const strings = {
       display: 'Display',
       lite: 'Lite mode',
       liteHint: 'Turns off trailers, card tilt, player glow and animations on this device. On by default on TVs.',
+      seasonal: 'Seasonal effects',
+      seasonalHint: 'Snow in December, fireworks over New Year. Not on the watch page, and off in lite mode.',
     },
   },
 

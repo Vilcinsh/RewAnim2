@@ -148,6 +148,26 @@ export function useWatchParty(partyId: string | null) {
     };
   }, [partyId, sample, applyState]);
 
+  // Admin test panel: a local burst of fake reactions (nothing is sent).
+  useEffect(() => {
+    function onTest(e: Event) {
+      if ((e as CustomEvent<string>).detail !== 'reactions') return;
+      const emojis = ['😂', '🔥', '💀', '❤️', '🎉', '😱', '👏', '😭'];
+      for (let i = 0; i < 14; i++) {
+        setTimeout(() => {
+          const r: FloatingReaction = {
+            id: `test-${Date.now()}-${i}`, emoji: emojis[i % emojis.length], name: 'Test',
+            x: 4 + Math.random() * 30, drift: (Math.random() - 0.5) * 60, scale: 0.85 + Math.random() * 0.45,
+          };
+          setReactions(list => [...list.slice(-50), r]);
+          setTimeout(() => setReactions(list => list.filter(x => x.id !== r.id)), REACTION_MS);
+        }, i * 90);
+      }
+    }
+    window.addEventListener('rew:test', onTest);
+    return () => window.removeEventListener('rew:test', onTest);
+  }, []);
+
   const send = useCallback(async (action: PartyAction) => {
     if (!partyId) return false;
     try {

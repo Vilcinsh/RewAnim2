@@ -4,6 +4,8 @@ import { redirect } from 'next/navigation';
 import Header from '@/components/Header';
 import MobileNav from '@/components/MobileNav';
 import Effects from '@/components/Effects';
+import SeasonalEffects from '@/components/SeasonalEffects';
+import TestPanel from '@/components/TestPanel';
 
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -22,6 +24,8 @@ export default async function ProtectedLayout({ children }: { children: React.Re
         <MobileNav />
       </Suspense>
       <Effects />
+      <SeasonalEffects />
+      {session.user?.role === 'admin' && <TestPanel />}
     </div>
   );
 }

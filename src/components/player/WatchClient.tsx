@@ -25,10 +25,27 @@ type Translation = {
   type: 'voice' | 'subtitles' | string;
 };
 
+type SkipRange = TimeRange & { /** Length of the file AniSkip's times came from. */ len?: number };
 type SkipTimes = {
-  intro: TimeRange | null;
-  outro: TimeRange | null;
+  intro: SkipRange | null;
+  outro: SkipRange | null;
 };
+
+/** Dub longer than the reference by at most this → treat the extra as a studio intro. */
+const MAX_STUDIO_INTRO_S = 30;
+
+// Some RU voice teams put their own studio intro in front of the episode, so
+// everything after it is later by exactly that much — and the stream is
+// longer by that much than the file AniSkip's times came from. Shift by the
+// difference. Only when the stream is the longer one: if the reference file
+// is longer, nobody knows where its extra time sits, so leave it alone.
+function alignToStream(r: SkipRange | null, streamLen: number | null): TimeRange | null {
+  if (!r) return null;
+  if (!streamLen || !r.len) return { start: r.start, end: r.end };
+  const extra = streamLen - r.len;
+  if (extra <= 1 || extra > MAX_STUDIO_INTRO_S) return { start: r.start, end: r.end };
+  return { start: r.start + extra, end: Math.min(streamLen, r.end + extra) };
+}
 
 type VideoSettings = {
   autoSkipIntro: boolean;
@@ -51,6 +68,8 @@ type Props = {
   partyId?: string | null;
   /** Saved position (seconds) to resume this episode from, if unfinished. */
   resumeAt?: number | null;
+  /** Shown on the player's "next episode" card. */
+  nextEpisode?: { label: string; title: string | null; image: string | null } | null;
 };
 
 const W = strings.watch;
@@ -179,7 +198,7 @@ function savePreferredVoice(animeId: number, tid: number) {
 /** How many teams to try before giving up when the preferred one lacks this episode. */
 const VOICE_FALLBACK_TRIES = 6;
 
-export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null }: Props) {
+export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null }: Props) {
   const [showAllVoices, setShowAllVoices] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const autoLoadSeq = useRef(0);
@@ -216,7 +235,14 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const [translations, setTranslations] = useState<Translation[]>([]);
   const [selectedTid, setSelectedTid] = useState<number | null>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
-  const [skipTimes, setSkipTimes] = useState<SkipTimes>({ intro: null, outro: null });
+  // Keyed by episode so the previous episode's times never show on this one.
+  const [skipData, setSkipData] = useState<SkipTimes & { key: string }>({ key: '', intro: null, outro: null });
+  /** Length (whole seconds) of the stream playing now — sent to AniSkip, used to align. */
+  const [streamLen, setStreamLen] = useState<number | null>(null);
+  const handleDuration = useCallback((d: number) => {
+    const r = Math.round(d);
+    setStreamLen(prev => (prev !== null && Math.abs(prev - r) < 1 ? prev : r));
+  }, []);
   const [loadingTranslations, setLoadingTranslations] = useState(false);
   const [loadingStream, setLoadingStream] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -752,14 +778,22 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [malId, lang]);
 
-  // AniSkip
+  // AniSkip — asked again once the stream's real length is known (and when
+  // a voice/source switch changes it), so it picks the closest-length times.
   useEffect(() => {
     if (!malId) return;
-    fetch(`/api/aniskip?mal_id=${malId}&ep=${currentEp}`)
+    let cancelled = false;
+    const key = `${malId}:${currentEp}`;
+    fetch(`/api/aniskip?mal_id=${malId}&ep=${currentEp}${streamLen ? `&len=${streamLen}` : ''}`)
       .then(r => r.json())
-      .then(data => setSkipTimes(data))
+      .then((data: SkipTimes) => { if (!cancelled) setSkipData({ key, intro: data.intro ?? null, outro: data.outro ?? null }); })
       .catch(() => {});
-  }, [malId, currentEp]);
+    return () => { cancelled = true; };
+  }, [malId, currentEp, streamLen]);
+  const skipKey = `${malId}:${currentEp}`;
+  const skipTimes = useMemo(() => skipData.key === skipKey
+    ? { intro: alignToStream(skipData.intro, streamLen), outro: alignToStream(skipData.outro, streamLen) }
+    : { intro: null, outro: null }, [skipData, skipKey, streamLen]);
 
   // RU: reload stream when episode changes (preferred team first, then fallbacks)
   useEffect(() => {
@@ -1182,9 +1216,11 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
               outro={skipTimes.outro}
               onNextEpisode={onNextEpisode}
               hasNextEpisode={hasNextEpisode}
+              nextEpisode={nextEpisode ?? undefined}
               onProgress={handleProgress}
               onPlayed={handlePlayed}
               getStartAt={getStartAt}
+              onDuration={handleDuration}
               positionKey={episodeKey}
               onPositionLeave={handlePositionLeave}
               initialSettings={initialVideoSettings}
@@ -1201,9 +1237,11 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
           outro={skipTimes.outro}
           onNextEpisode={onNextEpisode}
           hasNextEpisode={hasNextEpisode}
+          nextEpisode={nextEpisode ?? undefined}
           onProgress={handleProgress}
           onPlayed={handlePlayed}
           getStartAt={getStartAt}
+          onDuration={handleDuration}
           positionKey={episodeKey}
           onPositionLeave={handlePositionLeave}
           initialSettings={initialVideoSettings}

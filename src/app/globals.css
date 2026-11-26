@@ -315,3 +315,12 @@ body::after {
 /* MegaPlay iframe + party overlay taken fullscreen together (WatchClient). */
 .mp-box:fullscreen { background: #000; display: flex; align-items: center; }
 .mp-box:fullscreen iframe { height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; }
+
+/* Player fullscreen: the page itself is fullscreen and the player covers it
+   (VideoPlayer). Everything else is hidden so nothing — header, sidebars —
+   paints over it, and the page behind can't scroll.
+   VideoPlayer sets the class on <html> while it's fullscreen. */
+html.player-fs { overflow: hidden; }
+html.player-fs body * { visibility: hidden; }
+html.player-fs [data-player-fs],
+html.player-fs [data-player-fs] * { visibility: visible; }

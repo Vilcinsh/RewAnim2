@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import {
-  getAnimeDetails, formatScore, formatStatus, formatFormat, airedEpisodes, displayTitle, streamingEpisodeMap,
+  getAnimeDetails, formatScore, formatStatus, formatFormat, airedEpisodes, displayTitle,
   type AnimeMedia,
 } from '@/lib/anilist';
+import { getEpisodeMeta } from '@/lib/episode-meta';
 import { getEpisodeProgress } from '@/lib/db-progress';
 import { strings } from '@/lib/strings';
 import { formatDayDate, formatShortDate, nowUnix } from '@/lib/time';
@@ -90,7 +91,7 @@ export default async function AnimePage({ params }: Props) {
   }
 
   const airTimes = new Map(anime.airingSchedule.map(s => [s.episode, s.airingAt]));
-  const stream = streamingEpisodeMap(anime.streamingEpisodes);
+  const stream = await getEpisodeMeta(anime);
   const visible = total ? Math.min(total, aired + FUTURE_SHOWN) : aired + (next ? FUTURE_SHOWN : 0);
   const durationTag = anime.duration ? `${anime.duration}:00` : undefined;
   const episodes: EpisodeView[] = Array.from({ length: visible }, (_, i) => {

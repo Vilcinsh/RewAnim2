@@ -48,6 +48,16 @@ function chime() {
   } catch { /* no audio */ }
 }
 
+/** Test panel: chime + a system notification, whether or not you're away. */
+export async function testAlert() {
+  chime();
+  if (!canNotify()) return 'sound-only' as const;
+  if (Notification.permission === 'default') await Notification.requestPermission();
+  if (Notification.permission !== 'granted') return 'denied' as const;
+  new Notification('Watch party', { body: 'Test notification — alerts work.', tag: 'watch-party-test', icon: '/favicon.ico' });
+  return 'ok' as const;
+}
+
 function away() {
   return document.visibilityState === 'hidden' || !document.hasFocus();
 }

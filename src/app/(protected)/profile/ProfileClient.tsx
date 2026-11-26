@@ -11,6 +11,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { ChevronDownIcon, XIcon, CheckIcon } from '@/components/ui/icons';
 import { useLite, setLite } from '@/lib/lite';
+import { useSeasonalOn, setSeasonalOn } from '@/lib/seasonal';
 
 export type Tab = 'settings' | 'history' | 'watchlist';
 type Status = 'watching' | 'planned' | 'completed';
@@ -252,6 +253,7 @@ function Settings({ prefs }: { prefs: UserPreferences }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const lite = useLite();
+  const seasonal = useSeasonalOn();
 
   const save = useCallback(async (updates: Partial<UserPreferences>) => {
     setSaving(true);
@@ -301,6 +303,13 @@ function Settings({ prefs }: { prefs: UserPreferences }) {
             <p className="m-0 mt-0.5 text-xs text-muted">{S.liteHint}</p>
           </div>
           <Toggle label={S.lite} checked={lite} onChange={() => setLite(!lite)} />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="m-0 text-sm">{S.seasonal}</p>
+            <p className="m-0 mt-0.5 text-xs text-muted">{S.seasonalHint}</p>
+          </div>
+          <Toggle label={S.seasonal} checked={seasonal} onChange={() => setSeasonalOn(!seasonal)} />
         </div>
       </div>
       <p role="status" className={`m-0 h-4 text-xs ${saved ? 'text-success' : 'text-muted'}`}>

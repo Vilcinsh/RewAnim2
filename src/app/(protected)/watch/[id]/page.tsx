@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import {
-  getAnimeDetails, getRecommendationsFor, airedEpisodes, displayTitle, streamingEpisodeMap,
+  getAnimeDetails, getRecommendationsFor, airedEpisodes, displayTitle,
 } from '@/lib/anilist';
 import { getEpisodeProgress } from '@/lib/db-progress';
 import { strings } from '@/lib/strings';
@@ -17,6 +17,7 @@ import HoverPreview from '@/components/HoverPreview';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { animeAccentVars } from '@/lib/accent';
 import { PARTY_ID_RE } from '@/lib/party-shared';
+import { getEpisodeMeta } from '@/lib/episode-meta';
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -41,7 +42,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
   const session = await auth();
   const userId = session?.user?.id ? Number(session.user.id) : null;
   const progress = userId ? getEpisodeProgress(userId, anime.id) : [];
-  const [recs] = await getRecommendationsFor([anime.id], 12);
+  const [[recs], stream] = await Promise.all([getRecommendationsFor([anime.id], 12), getEpisodeMeta(anime)]);
   const now = nowUnix();
 
   const title = displayTitle(anime);
@@ -50,7 +51,6 @@ export default async function WatchPage({ params, searchParams }: Props) {
   const total = anime.episodes;
   const hasNextEpisode = currentEp < aired;
 
-  const stream = streamingEpisodeMap(anime.streamingEpisodes);
   const airTimes = new Map(anime.airingSchedule.map(s => [s.episode, s.airingAt]));
   const progressByEp = new Map(progress.map(p => [p.episode, p]));
   const shown = Math.max(currentEp, total ? Math.min(total, aired + 2) : aired + (anime.nextAiringEpisode ? 2 : 0));
@@ -77,6 +77,12 @@ export default async function WatchPage({ params, searchParams }: Props) {
   });
 
   const epTitle = stream.get(currentEp)?.title ?? null;
+  const upNext = stream.get(currentEp + 1);
+  const nextEpisode = hasNextEpisode ? {
+    label: strings.episode.long(currentEp + 1),
+    title: upNext?.title ?? null,
+    image: upNext?.thumbnail ?? anime.bannerImage ?? null,
+  } : null;
   // Pick up where this episode was left off — unless it was basically finished.
   const saved = progressByEp.get(currentEp);
   const resumeAt = saved && saved.durationSeconds > 0 && saved.watchedSeconds >= 30
@@ -137,6 +143,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
             belowPlayer={titleRow}
             partyId={party}
             resumeAt={resumeAt}
+            nextEpisode={nextEpisode}
           />
           </AmbientGlow>
         </div>

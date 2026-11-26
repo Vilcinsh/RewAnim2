@@ -1,8 +1,10 @@
 'use client';
 
-import { useRef, useState, useEffect, useCallback, useImperativeHandle } from 'react';
+import { useRef, useState, useEffect, useLayoutEffect, useCallback, useImperativeHandle } from 'react';
 import { formatClockTime } from '@/lib/party-format';
 import Hls from 'hls.js';
+import Image from 'next/image';
+import { strings } from '@/lib/strings';
 
 export type TimeRange = { start: number; end: number };
 
@@ -35,6 +37,10 @@ export type PlayerHandle = {
   play: (gesture?: boolean) => Promise<boolean>;
 };
 
+function isPageFullscreen() {
+  return typeof document !== 'undefined' && document.fullscreenElement === document.documentElement;
+}
+
 export type UserControl = { playing: boolean; position: number };
 
 type SubtitleSource = {
@@ -51,9 +57,13 @@ type Props = {
   subtitles?: SubtitleSource[];
   onNextEpisode?: () => void;
   hasNextEpisode?: boolean;
+  /** What "next episode" is, for the Netflix-style card near the end. */
+  nextEpisode?: { label: string; title: string | null; image: string | null };
   onProgress?: (currentTime: number, duration: number) => void;
   /** Seconds of video actually played since the last call (seeks don't count). */
   onPlayed?: (seconds: number) => void;
+  /** The stream's length (s), once its metadata is in. */
+  onDuration?: (seconds: number) => void;
   /** Asked each time a stream loads: where to start it (seconds), or null for the beginning. */
   getStartAt?: () => number | null;
   /** Identifies what's playing (e.g. anime + episode); handed back with the position on leave. */
@@ -76,6 +86,7 @@ type Props = {
   overlay?: React.ReactNode | ((ui: { controlsVisible: boolean }) => React.ReactNode);
 };
 
+const W = strings.watch;
 const MAX_NETWORK_RETRIES = 2;
 const MAX_MEDIA_RETRIES = 2;
 
@@ -124,9 +135,11 @@ export default function VideoPlayer({
   subtitles = [],
   onNextEpisode,
   hasNextEpisode,
+  nextEpisode,
   onProgress,
   onPlayed,
   getStartAt,
+  onDuration,
   positionKey = '',
   onPositionLeave,
   initialSettings,
@@ -183,7 +196,14 @@ export default function VideoPlayer({
     ...initialSettings,
   });
   const [nextEpCount, setNextEpCount] = useState<number | null>(null);
-  const [fs, setFs] = useState(false);
+  // "Fullscreen" = the whole page is fullscreen and this player covers it.
+  // Fullscreening just the player would end the moment the next episode's
+  // page replaces this one; this way the new player opens straight into it.
+  const [fs, setFs] = useState(isPageFullscreen);
+  const [nextDismissed, setNextDismissed] = useState(false);
+  /** Test panel: show the "up next" card regardless of position. */
+  const [forceNext, setForceNext] = useState(false);
+  const onNextEpisodeKeyRef = useRef<(() => void) | null>(null);
   const [hlsError, setHlsError] = useState(false);
   const [dragPct, setDragPct] = useState<number | null>(null);
   const [hoverPct, setHoverPct] = useState<number | null>(null);
@@ -458,7 +478,11 @@ export default function VideoPlayer({
 
   const toggleFs = useCallback(() => {
     if (!document.fullscreenElement) {
-      containerRef.current?.requestFullscreen().catch(err => console.warn('Fullscreen failed:', err));
+      const root = document.documentElement;
+      // Page-level fullscreen where possible; else (iOS…) the player itself.
+      // (`in` check: TS types it as always present, iOS Safari lacks it.)
+      const target = 'requestFullscreen' in root ? root : containerRef.current;
+      target?.requestFullscreen().catch(err => console.warn('Fullscreen failed:', err));
     } else {
       document.exitFullscreen().catch(err => console.warn('Exit fullscreen failed:', err));
     }
@@ -468,6 +492,30 @@ export default function VideoPlayer({
     clearNextEpTimer();
     setNextEpCount(null);
   }, [clearNextEpTimer]);
+
+  // Admin test panel (TestPanel.tsx) pokes the player through this event.
+  useEffect(() => {
+    function onTest(e: Event) {
+      const action = (e as CustomEvent<string>).detail;
+      const v = videoRef.current;
+      if (action === 'resume') setResumedAt(v && v.currentTime >= 30 ? v.currentTime : 754);
+      else if (action === 'next') setForceNext(true);
+      else if (action === 'fs') toggleFs();
+      else if (v && Number.isFinite(v.duration)) {
+        if (action === 'end') seekTo(Math.max(0, v.duration - 20));
+        if (action === 'outro') seekTo(Math.max(0, (outroRef.current?.start ?? v.duration - 90) - 3));
+      }
+    }
+    window.addEventListener('rew:test', onTest);
+    return () => window.removeEventListener('rew:test', onTest);
+  }, [toggleFs, seekTo]);
+
+  // Shift+N → next episode (the keydown handler reads this ref).
+  useEffect(() => {
+    onNextEpisodeKeyRef.current = !locked && hasNextEpisode && onNextEpisode
+      ? () => { cancelNextEp(); onNextEpisode(); }
+      : null;
+  }, [locked, hasNextEpisode, onNextEpisode, cancelNextEp]);
 
   const startNextEpCountdown = useCallback(() => {
     clearNextEpTimer();
@@ -530,6 +578,8 @@ export default function VideoPlayer({
     mediaRetriesRef.current = 0;
     lastPlayheadRef.current = null;
     setResumedAt(null);
+    setNextDismissed(false);
+    setForceNext(false);
 
     if (!streamUrl) return;
 
@@ -806,6 +856,11 @@ export default function VideoPlayer({
         seek(-10);
       }
 
+      if (e.key === 'N' && e.shiftKey && onNextEpisodeKeyRef.current) {
+        e.preventDefault();
+        onNextEpisodeKeyRef.current();
+      }
+
       if (e.key === 'f' || e.key === 'F') {
         toggleFs();
       }
@@ -819,11 +874,25 @@ export default function VideoPlayer({
     return () => window.removeEventListener('keydown', onKey);
   }, [seek, toggleFs, toggleMute, togglePlay]);
 
-  useEffect(() => {
-    const onFsc = () => setFs(!!document.fullscreenElement);
+  // Hide the rest of the page while we cover it (see globals.css). Layout
+  // effect so a page swap (next episode) never shows a frame of the site.
+  useLayoutEffect(() => {
+    if (!fs) return;
+    const root = document.documentElement;
+    root.classList.add('player-fs');
+    return () => root.classList.remove('player-fs');
+  }, [fs]);
 
-    document.addEventListener('fullscreenchange', onFsc);
-    return () => document.removeEventListener('fullscreenchange', onFsc);
+  // Layout effect: when Next hides this page (Activity) the cleanup runs
+  // before paint, so a hidden player never keeps covering the screen.
+  useLayoutEffect(() => {
+    const sync = () => setFs(isPageFullscreen() || document.fullscreenElement === containerRef.current);
+    sync(); // re-sync when the page is shown again
+    document.addEventListener('fullscreenchange', sync);
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      setFs(false);
+    };
   }, []);
 
   useEffect(() => {
@@ -861,6 +930,15 @@ export default function VideoPlayer({
   const inIntro = !!intro && currentTime >= intro.start && currentTime < intro.end;
   const inOutro = !!outro && currentTime >= outro.start && currentTime < outro.end;
   const ctrlVisible = showControls || !playing || dragPct !== null;
+  const canGoNext = !!onNextEpisode && !!hasNextEpisode && !locked;
+  // "Credits": from the outro on if AniSkip knows it, else the last minute.
+  const inCredits = outro ? currentTime >= outro.start : duration > 0 && duration - currentTime <= 60;
+  const showNextCard = canGoNext && !hlsError && (forceNext || (!!streamUrl && (nextEpCount !== null || (inCredits && !nextDismissed))));
+  const autoCountdown = nextEpCount !== null && settings.autoNextEp;
+  function goNext() {
+    cancelNextEp();
+    onNextEpisode?.();
+  }
 
   function onBarMouseDown(e: React.MouseEvent<HTMLDivElement>) {
     e.preventDefault();
@@ -959,7 +1037,10 @@ export default function VideoPlayer({
     <div
       ref={containerRef}
       onClick={handlePlayerAreaClick}
-      className={`relative w-full aspect-video bg-black overflow-hidden select-none ${fs ? '' : 'rounded-xl'} border border-[var(--border)]`}
+      data-player-fs={fs || undefined}
+      className={`bg-black overflow-hidden select-none ${fs
+        ? 'fixed inset-0 z-[2147483000] h-[100dvh] w-screen'
+        : 'relative w-full aspect-video rounded-xl border border-[var(--border)]'}`}
       onMouseMove={() => {
         showCtrl();
         if (playing) scheduleHide();
@@ -991,6 +1072,7 @@ export default function VideoPlayer({
         onLoadedMetadata={() => {
           const v = videoRef.current!;
           setDuration(v.duration);
+          if (Number.isFinite(v.duration)) onDuration?.(v.duration);
           const start = pendingStartRef.current;
           pendingStartRef.current = null;
           if (start !== null && Number.isFinite(v.duration) && start < v.duration - 10) v.currentTime = start;
@@ -1140,27 +1222,41 @@ export default function VideoPlayer({
 
       {typeof overlay === 'function' ? overlay({ controlsVisible: ctrlVisible }) : overlay}
 
-      {nextEpCount !== null && hasNextEpisode && (
-        <div className="absolute bottom-24 right-4 z-20 bg-black/85 border border-white/15 backdrop-blur-sm rounded-xl p-4 text-white min-w-48">
-          <p className="text-sm mb-3 font-medium">
-            Nākamā epizode pēc <span className="text-[var(--primary)] font-bold">{nextEpCount}s</span>
-          </p>
-          <div className="flex gap-2">
-            <button
-              onClick={() => {
-                cancelNextEp();
-                onNextEpisode?.();
-              }}
-              className="flex-1 bg-[var(--primary)] hover:bg-[var(--primary-dark)] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors"
-            >
-              Skatīties →
-            </button>
-            <button
-              onClick={cancelNextEp}
-              className="bg-white/10 hover:bg-white/20 text-white/70 text-xs px-3 py-1.5 rounded-lg transition-colors"
-            >
-              Atcelt
-            </button>
+      {showNextCard && (
+        // Netflix-style "up next": during the outro / last minute, and with
+        // the countdown once the episode ends. Inside the player, so it's
+        // there in fullscreen — and the next episode opens in fullscreen too.
+        <div data-no-video-toggle
+          className={`absolute right-4 z-20 flex w-[min(360px,calc(100%-32px))] gap-3 rounded-xl border border-white/15 bg-black/85 p-2.5 text-white backdrop-blur-sm transition-[bottom] duration-300 ${ctrlVisible ? 'bottom-24' : 'bottom-6'}`}>
+          {nextEpisode?.image && (
+            <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-md bg-white/10">
+              <Image src={nextEpisode.image} alt="" fill unoptimized sizes="112px" className="object-cover" />
+            </div>
+          )}
+          <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+            <div className="min-w-0">
+              <p className="m-0 text-[11px] font-bold uppercase tracking-wider text-white/60">
+                {autoCountdown ? W.nextIn(nextEpCount!) : W.nextEpisode}
+              </p>
+              <p className="m-0 truncate text-sm font-semibold">
+                {nextEpisode ? `${nextEpisode.label}${nextEpisode.title ? ` · ${nextEpisode.title}` : ''}` : W.nextEpisode}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={goNext}
+                className="relative flex h-8 items-center gap-1.5 overflow-hidden rounded-md bg-white px-3 text-[13px] font-bold text-black transition-colors hover:bg-white/85">
+                {autoCountdown && (
+                  <span aria-hidden="true" className="absolute inset-y-0 left-0 bg-black/15 transition-[width] duration-1000 ease-linear"
+                    style={{ width: `${((5 - nextEpCount!) / 5) * 100}%` }} />
+                )}
+                <svg className="relative h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+                <span className="relative">{W.playNext}</span>
+              </button>
+              <button type="button" onClick={() => { cancelNextEp(); setNextDismissed(true); setForceNext(false); }}
+                className="h-8 rounded-md bg-white/10 px-3 text-[13px] transition-colors hover:bg-white/20">
+                {autoCountdown ? W.cancel : W.dismiss}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1254,6 +1350,15 @@ export default function VideoPlayer({
                 <button onClick={() => seek(-10)} className="text-white/60 hover:text-white text-xs font-bold transition-colors">-10</button>
                 <button onClick={() => seek(10)} className="text-white/60 hover:text-white text-xs font-bold transition-colors">+10</button>
               </>
+            )}
+
+            {canGoNext && (
+              <button type="button" onClick={goNext}
+                aria-label={nextEpisode ? `${W.nextEpisode}: ${nextEpisode.label}` : W.nextEpisode}
+                title={`${nextEpisode ? `${W.nextEpisode}: ${nextEpisode.label}` : W.nextEpisode} (Shift+N)`}
+                className="text-white/60 hover:text-white transition-colors shrink-0">
+                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
+              </button>
             )}
 
             <div className="flex items-center gap-1.5 group/vol">
