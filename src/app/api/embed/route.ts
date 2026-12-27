@@ -1,12 +1,14 @@
 import { auth } from '@/lib/auth';
 import { getAniZip } from '@/lib/anizip';
+import { fetchWithTimeout } from '@/lib/fetch-timeout';
 import { NextRequest, NextResponse } from 'next/server';
 
 // Third-party embed players for the EN tab (list adapted from Streambert's
 // source roster). Like MegaPlay these are used as iframes — their own
-// player, nothing extracted — so they can't be driven in a watch party.
+// player, nothing extracted. Only VidRift can be driven in a watch party
+// (documented postMessage API); the others play unsynced there.
 //
-// Vidnest has a real anime route (AniList id + sub/dub). The rest address a
+// Vidnest and VidRift have real anime routes (AniList id + sub/dub). The rest address a
 // show by TMDB id + season/episode; ani.zip supplies both (TVDB numbering,
 // which TMDB matches for most anime — not all, so these are fallbacks).
 
@@ -14,7 +16,11 @@ type Provider = {
   /** Only offered for these languages. */
   langs: ('sub' | 'dub')[];
   anime?: (anilistId: number, ep: number, lang: 'sub' | 'dub') => string;
+  /** AniList-addressed movie (no episode); else `anime` is used for movies too. */
+  animeMovie?: (anilistId: number, lang: 'sub' | 'dub') => string;
   tv?: (tmdbId: string, season: number, ep: number) => string;
+  /** The anime URL is a redirect that drops query params: follow it here, then add ours. */
+  resolveRedirect?: boolean;
   movie?: (tmdbId: string) => string;
   params?: Record<string, string>;
 };
@@ -36,18 +42,55 @@ const PROVIDERS: Record<string, Provider> = {
     movie: id => `https://vidfast.vc/movie/${id}`,
     params: { autoPlay: 'true', title: 'true', theme: 'e50914', sub: 'en' },
   },
-  aether: {
-    langs: ['sub'],
-    tv: (id, s, e) => `https://aether.ist/media/tmdb-tv-${id}/${s}/${e}`,
-    movie: id => `https://aether.ist/media/tmdb-movie-${id}`,
-  },
+  // VidRift: AniList route (sub, or dub with ?dub=1) and a documented
+  // postMessage API — the one embed a watch party can drive (vidriftBridge.ts).
+  // autonext=0: our page decides about the next episode. fs=parent: its
+  // fullscreen button asks us, so the party overlay comes along. Its AniList
+  // URL answers with a redirect to its TMDB URL that drops every other query
+  // param (autonext=0 included — the player then wandered off to its own next
+  // episode), so the redirect is followed here and our params go on the target.
   vidrift: {
-    langs: ['sub'],
-    tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}`,
-    movie: id => `https://embed.vidrift.net/embed/movie/${id}`,
-    params: { title: 'true', hide: 'next,episodes,cast', sub: 'en', brandColor: 'e50914' },
+    langs: ['sub', 'dub'],
+    resolveRedirect: true,
+    anime: (id, ep, lang) => `https://embed.vidrift.net/embed/anilist/${id}/${ep}${lang === 'dub' ? '?dub=1' : ''}`,
+    animeMovie: (id, lang) => `https://embed.vidrift.net/embed/anilist/${id}${lang === 'dub' ? '?dub=1' : ''}`,
+    params: { sub: 'en', autonext: '0', fs: 'parent', brandColor: 'e50914', hide: 'next,episodes,cast' },
   },
 };
+
+const REDIRECT_TTL_MS = 6 * 60 * 60 * 1000;
+const redirects = new Map<string, { target: string | null; expires: number }>();
+
+/**
+ * Where an embed's redirecting URL really points (null: the embed doesn't
+ * know this title). VidRift answers scripts with 403 unless the request looks
+ * like a browser loading an iframe; `undefined` = couldn't tell, use as is.
+ */
+async function followRedirect(url: string): Promise<string | null | undefined> {
+  const hit = redirects.get(url);
+  if (hit && Date.now() < hit.expires) return hit.target;
+  try {
+    const res = await fetchWithTimeout(url, {
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+        'Sec-Fetch-Dest': 'iframe',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    }, 6000);
+    const loc = res.headers.get('location');
+    let target: string | null | undefined;
+    if (res.status >= 300 && res.status < 400 && loc) target = new URL(loc, url).toString();
+    else if (res.status === 404) target = null;
+    else return undefined;
+    redirects.set(url, { target, expires: Date.now() + REDIRECT_TTL_MS });
+    return target;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -63,7 +106,8 @@ export async function GET(req: NextRequest) {
 
   let url: string | null = null;
   if (p.anime) {
-    url = p.anime(anilistId, ep, lang);
+    const zip = p.animeMovie ? await getAniZip(anilistId) : null;
+    url = zip?.isMovie && p.animeMovie ? p.animeMovie(anilistId, lang) : p.anime(anilistId, ep, lang);
   } else {
     const zip = await getAniZip(anilistId);
     if (zip?.tmdbId) {
@@ -73,6 +117,11 @@ export async function GET(req: NextRequest) {
         if (e?.season != null && e.episode != null) url = p.tv?.(zip.tmdbId, e.season, e.episode) ?? null;
       }
     }
+  }
+  if (url && p.resolveRedirect) {
+    const target = await followRedirect(url);
+    if (target === null) url = null; // e.g. VidRift has no mapping for this AniList id
+    else if (target) url = target;
   }
   if (!url) return NextResponse.json({ error: 'Nav pieejams' }, { status: 404 });
 

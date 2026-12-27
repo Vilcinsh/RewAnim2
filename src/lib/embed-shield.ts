@@ -17,8 +17,10 @@ const EVENT = 'rew:embed-shield-change';
 /** Everything a player needs, minus popups and navigating our page away. */
 export const SHIELD_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-presentation allow-pointer-lock allow-orientation-lock';
 
-/** Sources whose own page must not be sandboxed by default (MegaPlay's bridge is tested without it). */
-const DEFAULT_OFF = new Set(['megaplay']);
+/** Sources that refuse to play sandboxed ("please disable sandbox"), or whose bridge is tested without it. */
+const DEFAULT_OFF = new Set(['megaplay', 'vidnest', 'vidfast', 'vidsrc']);
+/** Never sandboxed, and no switch shown: VidRift's docs say a sandboxed frame can't play, and its API breaks. */
+export const NEVER_SHIELD = new Set(['vidrift']);
 
 function read(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; }
@@ -40,6 +42,7 @@ function subscribe(cb: () => void) {
 }
 
 export function shieldOn(prefs: Record<string, boolean>, source: string): boolean {
+  if (NEVER_SHIELD.has(source)) return false;
   return prefs[source] ?? !DEFAULT_OFF.has(source);
 }
 

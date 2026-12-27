@@ -187,6 +187,7 @@ export const strings = {
     pausedByHost: 'Paused by host',
     hostOffline: 'Host disconnected',
     tapToJoin: 'Click to join playback',
+    clickPlayer: 'Click the video to join playback',
     fullscreen: 'Fullscreen',
     mpHost: 'This player can’t be synced — guests line up by hand',
     mpGuest: (at: string, playing: boolean) => `This player isn’t synced · host ${playing ? 'at' : 'paused at'} ${at}`,

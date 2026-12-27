@@ -9,7 +9,8 @@ import { usePartyFollower } from '@/components/party/usePartyFollower';
 import PartyOverlay from '@/components/party/PartyOverlay';
 import PartyPanel from '@/components/party/PartyPanel';
 import { MegaplayBridge } from '@/components/party/megaplayBridge';
-import { SHIELD_SANDBOX, setShield, shieldOn, useShieldPrefs } from '@/lib/embed-shield';
+import { VidriftBridge } from '@/components/party/vidriftBridge';
+import { NEVER_SHIELD, SHIELD_SANDBOX, setShield, shieldOn, useShieldPrefs } from '@/lib/embed-shield';
 import type { PartySource } from '@/lib/party';
 
 // 'iframe' is MegaPlay's own embed player, rendered directly rather than
@@ -166,13 +167,16 @@ const MEGAPLAY_COMBOS: EnCombo[] = [
 // they're never auto-picked while any direct stream works. Vidnest knows
 // anime by AniList id; the rest go by TMDB id + season/episode.
 const EMBED_COMBOS: EnCombo[] = [
+  // VidRift first: AniList-addressed, and the only embed a party can sync.
+  { source: 'embed', provider: 'vidrift', lang: 'sub', label: 'VidRift' },
   { source: 'embed', provider: 'vidnest', lang: 'sub', label: 'VidNest' },
   { source: 'embed', provider: 'vidsrc', lang: 'sub', label: 'VidSrc' },
   { source: 'embed', provider: 'vidfast', lang: 'sub', label: 'VidFast' },
-  { source: 'embed', provider: 'aether', lang: 'sub', label: 'Aether' },
-  { source: 'embed', provider: 'vidrift', lang: 'sub', label: 'VidRift' },
+  { source: 'embed', provider: 'vidrift', lang: 'dub', label: 'VidRift' },
   { source: 'embed', provider: 'vidnest', lang: 'dub', label: 'VidNest' },
 ];
+/** Iframe players we can drive (MegaPlay, VidRift) — preferred over the rest in a party. */
+const isSyncableKey = (key: string) => key.startsWith('megaplay') || key.startsWith('embed-vidrift');
 
 // Full superset used only to rank fallback order on a fatal stream error —
 // actual combo availability (which aniva providers even show up) is decided
@@ -567,7 +571,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       if (embedSub) { commitWinner(embedSub); return; }
       if (enDubResultsRef.current[0]) { commitWinner(enDubResultsRef.current[0]); return; }
       if (embeds[0]) { commitWinner(embeds[0]); return; }
-      const unsynced = [...enUnsyncedResultsRef.current].sort((a, b) => enOrder(a.key) - enOrder(b.key));
+      const unsynced = [...enUnsyncedResultsRef.current].sort((a, b) =>
+        Number(!isSyncableKey(a.key)) - Number(!isSyncableKey(b.key)) || enOrder(a.key) - enOrder(b.key));
       if (unsynced[0]) { commitWinner(unsynced[0]); return; }
       setEnError(W.errNoSource);
       setEnProbing(false);
@@ -875,7 +880,11 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const megaplayRef = useRef<HTMLIFrameElement>(null); // any EN iframe player, MegaPlay or embed
   const isIframe = lang === 'en' && enStreamType === 'iframe' && !!enStreamUrl;
   const isMegaplay = isIframe && !!activeKey?.startsWith('megaplay');
-  const isEmbed = isIframe && !isMegaplay;
+  const isVidrift = isIframe && !!activeKey?.startsWith('embed-vidrift');
+  /** An iframe player we can drive through its postMessage API. */
+  const isBridged = isMegaplay || isVidrift;
+  /** An iframe player we can't drive — plays unsynced in a party. */
+  const isEmbed = isIframe && !isBridged;
   // Popup/redirect shield for the iframe player (see lib/embed-shield.ts).
   const shieldPrefs = useShieldPrefs();
   const iframeSource = !isIframe || !activeKey ? null
@@ -897,7 +906,13 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       let data: { event?: string; type?: string; time?: number; duration?: number; currentTime?: number; data?: { event?: string; currentTime?: number; duration?: number } } | null = null;
       try { data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
       if (!data || typeof data !== 'object') return;
-      if (data.type === 'MEDIA_NOT_FOUND') { embedFatalRef.current(); return; }
+      if (data.type === 'MEDIA_NOT_FOUND' || data.type === 'vidrift:wont-play') { embedFatalRef.current(); return; }
+      // VidRift → the same shape as MegaPlay's.
+      if (data.type === 'vidrift:progress' && typeof data.currentTime === 'number' && typeof data.duration === 'number') {
+        data = { event: 'time', time: data.currentTime, duration: data.duration };
+      } else if (data.type === 'vidrift:ended') {
+        data = { event: 'complete' };
+      }
       if (data.type === 'PLAYER_EVENT' && data.data && typeof data.data === 'object') {
         // Same shape as MegaPlay's from here on.
         const ev = data.data;
@@ -933,6 +948,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     return () => window.removeEventListener('message', onMessage);
   }, [isIframe, handleProgress, handlePlayed, hasNextEpisode, router, animeId, currentEp]);
 
+  useEffect(() => { goNextRef.current = onNextEpisode; });
   function onNextEpisode() {
     router.push(`/watch/${animeId}?ep=${currentEp + 1}${partyQS}`);
   }
@@ -981,7 +997,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const { needsGesture, resume } = usePartyFollower({
     // A host on MegaPlay drives the room from that player instead (see below).
     // No follower on an embed (nothing to drive) — it would just report "buffering".
-    enabled: partyLive && party.status !== 'connecting' && !!party.state && !(isMegaplay && isHost) && !isEmbed,
+    enabled: partyLive && party.status !== 'connecting' && !!party.state && !(isBridged && isHost) && !isEmbed,
     playerRef,
     stateRef: party.stateRef,
     offsetRef: party.offsetRef,
@@ -1063,15 +1079,41 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // MegaPlay's iframe, driven through its own postMessage bridge (see
   // megaplayBridge.ts). Guests' sync loop drives it like a <video>; the
   // host's own clicks in it are read back and relayed to the room.
-  const mpBridgeRef = useRef<MegaplayBridge | null>(null);
+  const mpBridgeRef = useRef<MegaplayBridge | VidriftBridge | null>(null);
+  // What VidRift should show as "up next", and what to do when it's clicked —
+  // refs, so the bridge doesn't restart when they change.
+  const nextInfoRef = useRef<{ allowed: boolean; ep: number; title: string | null; image: string | null }>({ allowed: false, ep: 0, title: null, image: null });
+  const goNextRef = useRef<() => void>(() => {});
   const mpBoxRef = useRef<HTMLDivElement>(null);
   const [mpAliveFor, setMpAliveFor] = useState<string | null>(null);
   const [mpDeadFor, setMpDeadFor] = useState<string | null>(null);
   useEffect(() => {
     const frame = megaplayRef.current;
-    if (!isMegaplay || !frame || !enStreamUrl) return;
+    if (!isBridged || !frame || !enStreamUrl) return;
     const url = enStreamUrl;
-    const b = new MegaplayBridge(frame);
+    const b = isVidrift ? new VidriftBridge(frame) : new MegaplayBridge(frame);
+    // VidRift extras: its fullscreen button asks us (fs=parent) so the party
+    // overlay comes along; "up next" is ours to decide.
+    let offVidrift = () => {};
+    if (b instanceof VidriftBridge) {
+      let toldNext = false;
+      const syncFs = () => b.send({ type: 'vidrift:fullscreen-state', on: !!mpBoxRef.current && document.fullscreenElement === mpBoxRef.current });
+      document.addEventListener('fullscreenchange', syncFs);
+      const off = b.subscribe(m => {
+        if (!toldNext && b.hasSample) {
+          toldNext = true;
+          const n = nextInfoRef.current;
+          b.send({ type: 'vidrift:nextup-info', next: n.allowed ? { season: 1, episode: n.ep, name: n.title ?? undefined, still: n.image ?? undefined } : null });
+        }
+        if (m.type === 'vidrift:fullscreen') {
+          const box = mpBoxRef.current;
+          if (m.on && box && document.fullscreenElement !== box) void box.requestFullscreen().catch(() => {});
+          else if (!m.on && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        }
+        if (m.type === 'vidrift:nextup-play' && nextInfoRef.current.allowed) goNextRef.current();
+      });
+      offVidrift = () => { off(); document.removeEventListener('fullscreenchange', syncFs); };
+    }
     mpBridgeRef.current = b;
     const handle: PlayerHandle = { get video() { return b; }, play: g => b.play(g) };
     playerRef.current = handle;
@@ -1084,6 +1126,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     });
     const dead = setTimeout(() => { if (!b.hasSample) setMpDeadFor(url); }, 8000);
     return () => {
+      offVidrift();
       unsub();
       unsubStart();
       clearTimeout(dead);
@@ -1092,8 +1135,16 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       // VideoPlayer may already have claimed the ref again.
       if (playerRef.current === handle) playerRef.current = null;
     };
-  }, [isMegaplay, enStreamUrl]);
-  const mpUnsynced = isMegaplay && mpDeadFor === enStreamUrl && mpAliveFor !== enStreamUrl;
+  }, [isBridged, isVidrift, enStreamUrl]);
+  const mpUnsynced = isBridged && mpDeadFor === enStreamUrl && mpAliveFor !== enStreamUrl;
+  useEffect(() => {
+    nextInfoRef.current = {
+      allowed: hasNextEpisode && !locked,
+      ep: currentEp + 1,
+      title: nextEpisode?.title ?? null,
+      image: nextEpisode?.image ?? null,
+    };
+  });
 
   // Host on MegaPlay: play/pause/seek happen in their player, so watch the
   // position and tell the room whenever it starts, stops or jumps (plus a
@@ -1102,7 +1153,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // too — that pause isn't the host's choice, so it isn't relayed.
   const partyStateRef = party.stateRef;
   useEffect(() => {
-    if (!isMegaplay || !isHost) return;
+    if (!isBridged || !isHost) return;
     let last: { t: number; at: number; playing: boolean } | null = null;
     let held = false;
     let graceUntil = 0;
@@ -1124,9 +1175,9 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
         last = { t: b.currentTime, at: now, playing: true };
         return;
       }
-      if (now < graceUntil && !b.moving) return;
+      if (now < graceUntil && !b.playingNow) return;
       const t = b.currentTime;
-      const playing = b.moving;
+      const playing = b.playingNow;
       const expected = last ? (last.playing ? last.t + (now - last.at) / 1000 : last.t) : 0;
       if (!last || last.playing !== playing || Math.abs(t - expected) > 1 || (playing && now - last.at > 5000)) {
         partyControl(playing, t);
@@ -1134,7 +1185,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       }
     }, 250);
     return () => clearInterval(iv);
-  }, [isMegaplay, isHost, partyControl, partyStateRef]);
+  }, [isBridged, isHost, partyControl, partyStateRef]);
 
   function toggleMpFullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -1269,7 +1320,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
               />
               {partyLive && (
                 <PartyOverlay party={party} needsGesture={needsGesture} onResume={resume} controlsVisible
-                  unsynced={mpUnsynced || isEmbed} sourceMismatch={sourceMismatch} onToggleFullscreen={toggleMpFullscreen} />
+                  unsynced={mpUnsynced || isEmbed} sourceMismatch={sourceMismatch}
+                  onToggleFullscreen={isMegaplay ? toggleMpFullscreen : undefined} gestureInFrame={isVidrift} />
               )}
             </>
           ) : (
@@ -1409,7 +1461,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
                     <div className="flex flex-wrap gap-2">{subCombos.map(comboButton)}</div>
                   </div>
                 )}
-                {iframeSource && (
+                {iframeSource && !NEVER_SHIELD.has(iframeSource) && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-3 text-xs text-muted">
                     <button type="button" role="switch" aria-checked={shielded}
                       onClick={() => setShield(iframeSource, !shielded)}

@@ -21,11 +21,13 @@ type Props = {
   unsynced?: boolean;
   /** Over an iframe, which can't host our controls: we bring our own fullscreen button. */
   onToggleFullscreen?: () => void;
+  /** The player only starts from a click inside it (VidRift): say so instead of offering a button. */
+  gestureInFrame?: boolean;
 };
 
 // Drawn inside the video player so reactions, the emoji picker and
 // "waiting for…" stay visible in fullscreen. Only its own buttons catch clicks.
-export default function PartyOverlay({ party, needsGesture, onResume, controlsVisible, sourceMismatch, unsynced, onToggleFullscreen }: Props) {
+export default function PartyOverlay({ party, needsGesture, onResume, controlsVisible, sourceMismatch, unsynced, onToggleFullscreen, gestureInFrame }: Props) {
   const { state, status, reactions, isHost, send, stateRef, offsetRef } = party;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hostPos, setHostPos] = useState<number | null>(null);
@@ -95,14 +97,20 @@ export default function PartyOverlay({ party, needsGesture, onResume, controlsVi
         </div>
       )}
 
-      {needsGesture && (
+      {needsGesture && (gestureInFrame ? (
+        <div className="absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-center">
+          <p className="m-0 rounded-full border border-white/20 bg-black/75 px-5 py-3 text-sm font-semibold text-white backdrop-blur-sm">
+            ▶ {P.clickPlayer}
+          </p>
+        </div>
+      ) : (
         <div className="absolute inset-0 flex items-center justify-center">
           <button type="button" onClick={e => { e.stopPropagation(); onResume(); }}
             className="pointer-events-auto rounded-full border border-white/20 bg-black/75 px-5 py-3 text-sm font-semibold text-white backdrop-blur-sm transition-colors hover:bg-[var(--primary)]">
             ▶ {P.tapToJoin}
           </button>
         </div>
-      )}
+      ))}
 
       {reactions.map(r => (
         <div key={r.id} className="animate-party-float absolute bottom-24 flex flex-col items-center"

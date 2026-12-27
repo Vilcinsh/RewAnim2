@@ -67,6 +67,8 @@ export class MegaplayBridge implements SyncTarget {
   }
 
   get hasSample() { return this.at > 0; }
+  /** Playing right now, as far as can be told (for a host relaying to the room). */
+  get playingNow() { return this.moving; }
   /** The position moved recently — i.e. it's actually playing right now. */
   get moving() { return this.at > 0 && Date.now() - this.progressAt < STILL_MS; }
 
