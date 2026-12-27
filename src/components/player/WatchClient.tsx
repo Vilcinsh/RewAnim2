@@ -9,6 +9,7 @@ import { usePartyFollower } from '@/components/party/usePartyFollower';
 import PartyOverlay from '@/components/party/PartyOverlay';
 import PartyPanel from '@/components/party/PartyPanel';
 import { MegaplayBridge } from '@/components/party/megaplayBridge';
+import { SHIELD_SANDBOX, setShield, shieldOn, useShieldPrefs } from '@/lib/embed-shield';
 import type { PartySource } from '@/lib/party';
 
 // 'iframe' is MegaPlay's own embed player, rendered directly rather than
@@ -112,12 +113,14 @@ type EnCombo =
   | { source: '4animo'; server: 'hd-1' | 'sd-1'; lang: 'dub' | 'sub'; label: string }
   | { source: 'miruro'; provider: 'kiwi' | 'ally' | 'bonk' | 'pewe'; lang: 'sub' | 'dub'; label: string }
   | { source: 'aniva'; provider: string; lang: 'sub' | 'dub'; label: string }
-  | { source: 'megaplay'; lang: 'sub' | 'dub'; label: string };
+  | { source: 'megaplay'; lang: 'sub' | 'dub'; label: string }
+  | { source: 'embed'; provider: string; lang: 'sub' | 'dub'; label: string };
 
 function comboKey(c: EnCombo): string {
   if (c.source === '4animo') return `${c.server}-${c.lang}`;
   if (c.source === 'miruro') return `miruro-${c.provider}-${c.lang}`;
   if (c.source === 'megaplay') return `megaplay-${c.lang}`;
+  if (c.source === 'embed') return `embed-${c.provider}-${c.lang}`;
   return `aniva-${c.provider}-${c.lang}`;
 }
 
@@ -125,6 +128,7 @@ function comboUrl(c: EnCombo, animeId: number, ep: number): string {
   if (c.source === '4animo') return `/api/4animo?anilist_id=${animeId}&ep=${ep}&server=${c.server}&lang=${c.lang}`;
   if (c.source === 'miruro') return `/api/miruro?anilist_id=${animeId}&ep=${ep}&lang=${c.lang}&provider=${c.provider}`;
   if (c.source === 'megaplay') return `/api/megaplay?anilist_id=${animeId}&ep=${ep}&lang=${c.lang}`;
+  if (c.source === 'embed') return `/api/embed?anilist_id=${animeId}&ep=${ep}&lang=${c.lang}&provider=${c.provider}`;
   return `/api/aniva?anilist_id=${animeId}&ep=${ep}&lang=${c.lang}&provider=${c.provider}`;
 }
 
@@ -157,15 +161,34 @@ const MEGAPLAY_COMBOS: EnCombo[] = [
   { source: 'megaplay', lang: 'dub', label: 'MP' },
 ];
 
+// More third-party embed players (see /api/embed): last-resort iframes —
+// their own player and ads, no skip times, can't be synced in a party — so
+// they're never auto-picked while any direct stream works. Vidnest knows
+// anime by AniList id; the rest go by TMDB id + season/episode.
+const EMBED_COMBOS: EnCombo[] = [
+  { source: 'embed', provider: 'vidnest', lang: 'sub', label: 'VidNest' },
+  { source: 'embed', provider: 'vidsrc', lang: 'sub', label: 'VidSrc' },
+  { source: 'embed', provider: 'vidfast', lang: 'sub', label: 'VidFast' },
+  { source: 'embed', provider: 'aether', lang: 'sub', label: 'Aether' },
+  { source: 'embed', provider: 'vidrift', lang: 'sub', label: 'VidRift' },
+  { source: 'embed', provider: 'vidnest', lang: 'dub', label: 'VidNest' },
+];
+
 // Full superset used only to rank fallback order on a fatal stream error —
 // actual combo availability (which aniva providers even show up) is decided
 // per-anime/episode from Anivexa's own episode listing, not this list.
 const EN_PREFERRED_ORDER = [
   'miruro-ally-sub', 'miruro-bonk-sub', 'miruro-pewe-sub', 'megaplay-sub',
   ...ANIVA_PROVIDERS.map(p => `aniva-${p.slug}-sub`),
+  ...EMBED_COMBOS.filter(c => c.lang === 'sub').map(comboKey),
   'miruro-ally-dub', 'miruro-bonk-dub', 'megaplay-dub',
   ...ANIVA_PROVIDERS.map(p => `aniva-${p.slug}-dub`),
+  ...EMBED_COMBOS.filter(c => c.lang === 'dub').map(comboKey),
 ];
+const enOrder = (key: string) => {
+  const i = EN_PREFERRED_ORDER.indexOf(key);
+  return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+};
 
 type AnivaAvailability = Record<string, { sub: number[]; dub: number[] }>;
 
@@ -266,6 +289,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const enFallbackRef = useRef<Awaited<ReturnType<typeof probeCombo>> | null>(null);
   const enDubResultsRef = useRef<Awaited<ReturnType<typeof probeCombo>>[]>([]);
   const enUnsyncedResultsRef = useRef<Awaited<ReturnType<typeof probeCombo>>[]>([]);
+  const enEmbedResultsRef = useRef<Awaited<ReturnType<typeof probeCombo>>[]>([]);
   const partyModeRef = useRef(!!partyId);
   useEffect(() => { partyModeRef.current = !!partyId; }, [partyId]);
   const preferredComboKeyRef = useRef<string | null>(loadPreferredComboKey());
@@ -327,7 +351,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const enCombos = useMemo<EnCombo[]>(() => {
     // MegaPlay stays listed in a party too, but only as a last resort: it's
     // a foreign iframe we can't drive, so it can't be synced (see below).
-    const combos: EnCombo[] = [...MIRURO_COMBOS, ...MEGAPLAY_COMBOS];
+    const combos: EnCombo[] = [...MIRURO_COMBOS, ...MEGAPLAY_COMBOS, ...EMBED_COMBOS];
     if (anivaAvailability) {
       for (const p of ANIVA_PROVIDERS) {
         const avail = anivaAvailability[p.slug];
@@ -506,6 +530,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       enFallbackRef.current = null;
       enDubResultsRef.current = [];
       enUnsyncedResultsRef.current = [];
+      enEmbedResultsRef.current = [];
     }
 
     function commitWinner(result: Awaited<ReturnType<typeof probeCombo>>) {
@@ -515,6 +540,9 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       setEnStreamType(result.streamType);
       setEnSubtitleUrl(result.subtitleUrl);
       setEnProbing(false);
+      // A last-resort embed isn't a preference — next episode should try the
+      // direct streams again. (Picking one by hand still remembers it.)
+      if (result.key.startsWith('embed')) return;
       preferredComboKeyRef.current = result.key;
       savePreferredComboKey(result.key);
     }
@@ -532,8 +560,15 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       if (enWinnerPickedRef.current) return;
       if (enCompletedPassesRef.current < enExpectedPassesRef.current) return;
       if (enFallbackRef.current) { commitWinner(enFallbackRef.current); return; }
+      // Nothing direct in sub: an embed's sub beats a direct dub (sub is the
+      // tab's default); then direct dub, embed dub, and party-unsyncables.
+      const embeds = [...enEmbedResultsRef.current].sort((a, b) => enOrder(a.key) - enOrder(b.key));
+      const embedSub = embeds.find(r => r.key.endsWith('-sub'));
+      if (embedSub) { commitWinner(embedSub); return; }
       if (enDubResultsRef.current[0]) { commitWinner(enDubResultsRef.current[0]); return; }
-      if (enUnsyncedResultsRef.current[0]) { commitWinner(enUnsyncedResultsRef.current[0]); return; }
+      if (embeds[0]) { commitWinner(embeds[0]); return; }
+      const unsynced = [...enUnsyncedResultsRef.current].sort((a, b) => enOrder(a.key) - enOrder(b.key));
+      if (unsynced[0]) { commitWinner(unsynced[0]); return; }
       setEnError(W.errNoSource);
       setEnProbing(false);
     }
@@ -542,10 +577,10 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     if (!toProbe.length) { finishPass(); return; }
     toProbe.forEach(c => enProbedKeysRef.current.add(comboKey(c)));
 
-    // In a party a remembered MegaPlay preference doesn't count — it can't sync.
+    // In a party a remembered iframe preference doesn't count — it can't sync.
     const inParty = partyModeRef.current;
     const rememberedKey = preferredComboKeyRef.current;
-    const preferredKey = inParty && rememberedKey?.startsWith('megaplay') ? null : rememberedKey;
+    const preferredKey = inParty && (rememberedKey?.startsWith('megaplay') || rememberedKey?.startsWith('embed')) ? null : rememberedKey;
     const preferredCombo = preferredKey ? toProbe.find(c => comboKey(c) === preferredKey) : undefined;
     const others = preferredCombo ? toProbe.filter(c => c !== preferredCombo) : toProbe;
 
@@ -564,8 +599,14 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
         if (!result.streamUrl) return;
         recordAvailable(result);
 
-        if (inParty && combo.source === 'megaplay') {
+        // Embeds never win the race (see EMBED_COMBOS); in a party, iframes
+        // queue behind everything that can be synced.
+        if (inParty && (combo.source === 'megaplay' || combo.source === 'embed')) {
           enUnsyncedResultsRef.current.push(result);
+          return;
+        }
+        if (combo.source === 'embed') {
+          enEmbedResultsRef.current.push(result);
           return;
         }
 
@@ -600,7 +641,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- starts network probes; resets their loading state first
-    probeEnStreams([...MIRURO_COMBOS, ...MEGAPLAY_COMBOS], true);
+    probeEnStreams([...MIRURO_COMBOS, ...MEGAPLAY_COMBOS, ...EMBED_COMBOS], true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animeId, currentEp]);
 
@@ -831,19 +872,40 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // runs for it. Its player reports position to the parent via postMessage
   // ("time" / "watching-log" / "complete", per megaplay.buzz/api) — feed those
   // into the same save path so Continue Watching and history work for it too.
-  const megaplayRef = useRef<HTMLIFrameElement>(null);
-  const isMegaplay = lang === 'en' && enStreamType === 'iframe' && !!enStreamUrl;
+  const megaplayRef = useRef<HTMLIFrameElement>(null); // any EN iframe player, MegaPlay or embed
+  const isIframe = lang === 'en' && enStreamType === 'iframe' && !!enStreamUrl;
+  const isMegaplay = isIframe && !!activeKey?.startsWith('megaplay');
+  const isEmbed = isIframe && !isMegaplay;
+  // Popup/redirect shield for the iframe player (see lib/embed-shield.ts).
+  const shieldPrefs = useShieldPrefs();
+  const iframeSource = !isIframe || !activeKey ? null
+    : isMegaplay ? 'megaplay' : activeKey.replace(/^embed-/, '').replace(/-(sub|dub)$/, '');
+  const shielded = !!iframeSource && shieldOn(shieldPrefs, iframeSource);
   const autoNextRef = useRef(true);
   useEffect(() => { autoNextRef.current = initialVideoSettings.autoNextEp ?? true; }, [initialVideoSettings]);
+  // Embeds (vidsrc-family players) report as {type:'PLAYER_EVENT', data:{event,
+  // currentTime, duration}} and {type:'MEDIA_NOT_FOUND'} — the latter moves on
+  // to the next source like a dead stream would.
+  const embedFatalRef = useRef(handleEnFatalError);
+  useEffect(() => { embedFatalRef.current = handleEnFatalError; }, [handleEnFatalError]);
   useEffect(() => {
-    if (!isMegaplay) return;
+    if (!isIframe) return;
     let completed = false;
     let mpLast: { pos: number; wall: number } | null = null;
     function onMessage(e: MessageEvent) {
       if (!megaplayRef.current || e.source !== megaplayRef.current.contentWindow) return;
-      let data: { event?: string; type?: string; time?: number; duration?: number; currentTime?: number } | null = null;
+      let data: { event?: string; type?: string; time?: number; duration?: number; currentTime?: number; data?: { event?: string; currentTime?: number; duration?: number } } | null = null;
       try { data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
       if (!data || typeof data !== 'object') return;
+      if (data.type === 'MEDIA_NOT_FOUND') { embedFatalRef.current(); return; }
+      if (data.type === 'PLAYER_EVENT' && data.data && typeof data.data === 'object') {
+        // Same shape as MegaPlay's from here on.
+        const ev = data.data;
+        data = ev.event === 'ended' ? { event: 'complete' }
+          : typeof ev.currentTime === 'number' && typeof ev.duration === 'number' ? { event: 'time', time: ev.currentTime, duration: ev.duration }
+          : null;
+        if (!data) return;
+      }
       // Watch-time stats: forward movement no faster than ~2× the wall clock
       // between two reports is playback; anything else was a seek.
       const pos = data.event === 'time' ? data.time : data.type === 'watching-log' ? data.currentTime : undefined;
@@ -869,7 +931,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [isMegaplay, handleProgress, handlePlayed, hasNextEpisode, router, animeId, currentEp]);
+  }, [isIframe, handleProgress, handlePlayed, hasNextEpisode, router, animeId, currentEp]);
 
   function onNextEpisode() {
     router.push(`/watch/${animeId}?ep=${currentEp + 1}${partyQS}`);
@@ -918,7 +980,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
 
   const { needsGesture, resume } = usePartyFollower({
     // A host on MegaPlay drives the room from that player instead (see below).
-    enabled: partyLive && party.status !== 'connecting' && !!party.state && !(isMegaplay && isHost),
+    // No follower on an embed (nothing to drive) — it would just report "buffering".
+    enabled: partyLive && party.status !== 'connecting' && !!party.state && !(isMegaplay && isHost) && !isEmbed,
     playerRef,
     stateRef: party.stateRef,
     offsetRef: party.offsetRef,
@@ -1196,15 +1259,17 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
             <>
               <iframe
                 ref={megaplayRef}
-                key={enStreamUrl}
+                // Re-created when the shield is flipped: sandbox can't change on a live frame.
+                key={`${enStreamUrl}:${shielded}`}
+                sandbox={shielded ? SHIELD_SANDBOX : undefined}
                 src={enStreamUrl}
-                allow={partyLive ? 'autoplay' : 'autoplay; fullscreen'}
+                allow={partyLive ? 'autoplay; encrypted-media; picture-in-picture' : 'autoplay; fullscreen; encrypted-media; picture-in-picture'}
                 allowFullScreen={!partyLive}
                 className="relative w-full aspect-video bg-black overflow-hidden rounded-panel border border-line"
               />
               {partyLive && (
                 <PartyOverlay party={party} needsGesture={needsGesture} onResume={resume} controlsVisible
-                  unsynced={mpUnsynced} sourceMismatch={sourceMismatch} onToggleFullscreen={toggleMpFullscreen} />
+                  unsynced={mpUnsynced || isEmbed} sourceMismatch={sourceMismatch} onToggleFullscreen={toggleMpFullscreen} />
               )}
             </>
           ) : (
@@ -1342,6 +1407,21 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
                   <div className="flex flex-col gap-2.5">
                     <span className={label}>{W.sub}</span>
                     <div className="flex flex-wrap gap-2">{subCombos.map(comboButton)}</div>
+                  </div>
+                )}
+                {iframeSource && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-3 text-xs text-muted">
+                    <button type="button" role="switch" aria-checked={shielded}
+                      onClick={() => setShield(iframeSource, !shielded)}
+                      className={`flex h-8 items-center gap-1.5 rounded-chip border px-2.5 font-semibold transition-colors pointer-coarse:h-11 ${
+                        shielded ? 'border-success/40 bg-success/10 text-success' : 'border-line-strong bg-surface-3 text-fg-2 hover:text-fg'
+                      }`}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />{shielded && <path d="M8.5 12l2.5 2.5 4.5-5" />}
+                      </svg>
+                      {shielded ? W.shieldOn : W.shieldOff}
+                    </button>
+                    <span>{shielded ? W.shieldHintOn : W.shieldHintOff}</span>
                   </div>
                 )}
               </>

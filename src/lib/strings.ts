@@ -117,6 +117,10 @@ export const strings = {
 
   watch: {
     nextEpisode: 'Next episode',
+    shieldOn: 'Popup blocker on',
+    shieldOff: 'Popup blocker off',
+    shieldHintOn: 'Ad tabs and redirects from this player are blocked. If it won’t play, turn this off for this source.',
+    shieldHintOff: 'This player may open ad tabs. For ads inside the player, use an ad blocker like uBlock Origin.',
     nextIn: (s: number) => `Next episode in ${s}s`,
     playNext: 'Play',
     cancel: 'Cancel',
@@ -184,8 +188,8 @@ export const strings = {
     hostOffline: 'Host disconnected',
     tapToJoin: 'Click to join playback',
     fullscreen: 'Fullscreen',
-    mpHost: 'MP player isn’t responding — guests line up by hand',
-    mpGuest: (at: string, playing: boolean) => `MP isn’t synced · host ${playing ? 'at' : 'paused at'} ${at}`,
+    mpHost: 'This player can’t be synced — guests line up by hand',
+    mpGuest: (at: string, playing: boolean) => `This player isn’t synced · host ${playing ? 'at' : 'paused at'} ${at}`,
     sourceMismatch: 'Not on the host’s source — may be out of sync',
     liveTitle: 'Live Watch Parties',
     liveMeta: (n: number) => `${n} open`,

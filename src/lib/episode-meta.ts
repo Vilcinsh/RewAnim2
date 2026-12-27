@@ -8,42 +8,10 @@
 // it's the main source; AniList's list is only a fallback, and only when it
 // doesn't look like it spans more than this season.
 
-import { fetchWithTimeout } from './fetch-timeout';
 import { airedEpisodes, streamingEpisodeMap, type AnimeDetails } from './anilist';
+import { getAniZip } from './anizip';
 
 export type EpisodeMeta = { title: string | null; thumbnail: string | null };
-
-const OK_TTL_MS = 12 * 60 * 60 * 1000;
-/** A failed lookup is retried after this — not on every page view. */
-const FAIL_TTL_MS = 10 * 60 * 1000;
-const cache = new Map<number, { data: Map<number, EpisodeMeta> | null; expires: number }>();
-
-type AniZipEpisode = { title?: Record<string, string | null> | null; image?: string | null };
-
-async function fromAniZip(anilistId: number): Promise<Map<number, EpisodeMeta> | null> {
-  const hit = cache.get(anilistId);
-  if (hit && Date.now() < hit.expires) return hit.data;
-  let data: Map<number, EpisodeMeta> | null = null;
-  try {
-    const res = await fetchWithTimeout(`https://api.ani.zip/mappings?anilist_id=${anilistId}`, {}, 4000);
-    if (res.ok) {
-      const body = await res.json() as { episodes?: Record<string, AniZipEpisode> };
-      const map = new Map<number, EpisodeMeta>();
-      for (const [key, e] of Object.entries(body.episodes ?? {})) {
-        if (!/^\d+$/.test(key)) continue; // "S1", "S2"… are specials
-        const raw = e?.title?.en || e?.title?.['x-jat'] || null;
-        map.set(Number(key), {
-          // "Episode 5" carries no information — let the UI's own label show.
-          title: raw && !/^episode\s+\d+$/i.test(raw.trim()) ? raw.trim() : null,
-          thumbnail: typeof e?.image === 'string' && e.image ? e.image : null,
-        });
-      }
-      data = map.size ? map : null;
-    }
-  } catch { /* fall back below */ }
-  cache.set(anilistId, { data, expires: Date.now() + (data ? OK_TTL_MS : FAIL_TTL_MS) });
-  return data;
-}
 
 /** AniList's list, but only if its numbering fits inside this season. */
 function safeStreamingMap(anime: AnimeDetails): Map<number, EpisodeMeta> {
@@ -56,10 +24,10 @@ function safeStreamingMap(anime: AnimeDetails): Map<number, EpisodeMeta> {
 
 export async function getEpisodeMeta(anime: AnimeDetails): Promise<Map<number, EpisodeMeta>> {
   const out = safeStreamingMap(anime);
-  const zip = await fromAniZip(anime.id);
-  for (const [n, e] of zip ?? []) {
+  const zip = await getAniZip(anime.id);
+  for (const [n, e] of zip?.episodes ?? []) {
     const prev = out.get(n);
-    out.set(n, { title: e.title ?? prev?.title ?? null, thumbnail: e.thumbnail ?? prev?.thumbnail ?? null });
+    out.set(n, { title: e.title ?? prev?.title ?? null, thumbnail: e.image ?? prev?.thumbnail ?? null });
   }
   return out;
 }
