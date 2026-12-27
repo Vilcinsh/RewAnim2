@@ -1,5 +1,6 @@
 import { auth } from '@/lib/auth';
-import { getAllUsers, createUser, deleteUser, updateUserPassword } from '@/lib/users';
+import { getAllUsers, createUser, deleteUser, updateUserPassword, setNickname } from '@/lib/users';
+import { resetWeeklyStatsCache } from '@/lib/db-progress';
 import { NextRequest, NextResponse } from 'next/server';
 
 async function requireAdmin() {
@@ -40,9 +41,19 @@ export async function PATCH(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
-  const { id, password } = await req.json();
-  if (!id || !password) return NextResponse.json({ error: 'Nav ID vai parole' }, { status: 400 });
+  const { id, password, nickname } = await req.json();
+  if (!id) return NextResponse.json({ error: 'Nav ID' }, { status: 400 });
 
+  // { id, nickname } — set or clear ("" / null) the display name.
+  if (nickname !== undefined) {
+    if (nickname !== null && typeof nickname !== 'string') return NextResponse.json({ error: 'Nederīgs vārds' }, { status: 400 });
+    const err = setNickname(Number(id), nickname);
+    if (err) return NextResponse.json({ error: err }, { status: 400 });
+    resetWeeklyStatsCache(); // the leaderboard shows names too
+    return NextResponse.json({ ok: true });
+  }
+
+  if (!password) return NextResponse.json({ error: 'Nav parole' }, { status: 400 });
   updateUserPassword(Number(id), password);
   return NextResponse.json({ ok: true });
 }

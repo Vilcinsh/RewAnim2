@@ -10,6 +10,7 @@ const TAB_KEY = 'rew:admin-tab';
 type User = {
   id: number;
   username: string;
+  nickname: string | null;
   role: string;
   created_at: string;
 };
@@ -24,6 +25,10 @@ export default function AdminPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [changingPassId, setChangingPassId] = useState<number | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [nickDraft, setNickDraft] = useState('');
+  const [nickError, setNickError] = useState('');
+  const [savingNick, setSavingNick] = useState(false);
   const [newPass, setNewPass] = useState('');
   const [savingPass, setSavingPass] = useState(false);
   const [tab, setTab] = useState<AdminTab>('users');
@@ -86,6 +91,24 @@ export default function AdminPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id }),
     });
+    fetchUsers();
+  }
+
+  async function handleRename(id: number, nickname: string) {
+    setSavingNick(true);
+    setNickError('');
+    const res = await fetch('/api/admin/users', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, nickname }),
+    });
+    setSavingNick(false);
+    if (!res.ok) {
+      setNickError((await res.json().catch(() => ({}))).error ?? 'Neizdevās');
+      return;
+    }
+    setRenamingId(null);
+    setNickDraft('');
     fetchUsers();
   }
 
@@ -192,7 +215,10 @@ export default function AdminPage() {
               <div key={user.id} className="px-6 py-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <span className="font-medium text-[var(--foreground)]">{user.username}</span>
+                    <span className="font-medium text-[var(--foreground)]">{user.nickname || user.username}</span>
+                    {user.nickname && (
+                      <span className="ml-1.5 text-xs text-[var(--foreground)]/40" title="Pieteikšanās vārds">@{user.username}</span>
+                    )}
                     <span className={`ml-2 text-xs px-2 py-0.5 rounded-full ${
                       user.role === 'admin'
                         ? 'bg-[var(--primary)]/15 text-[var(--primary)]'
@@ -206,7 +232,18 @@ export default function AdminPage() {
                   </div>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => { setChangingPassId(changingPassId === user.id ? null : user.id); setNewPass(''); }}
+                      onClick={() => {
+                        setRenamingId(renamingId === user.id ? null : user.id);
+                        setNickDraft(user.nickname ?? '');
+                        setNickError('');
+                        setChangingPassId(null);
+                      }}
+                      className="text-xs text-[var(--foreground)]/40 hover:text-[var(--foreground)] transition-colors"
+                    >
+                      Mainīt vārdu
+                    </button>
+                    <button
+                      onClick={() => { setChangingPassId(changingPassId === user.id ? null : user.id); setNewPass(''); setRenamingId(null); }}
                       className="text-xs text-[var(--foreground)]/40 hover:text-[var(--foreground)] transition-colors"
                     >
                       Mainīt paroli
@@ -219,6 +256,38 @@ export default function AdminPage() {
                     </button>
                   </div>
                 </div>
+                {renamingId === user.id && (
+                  <form className="mt-3 flex flex-col gap-1.5"
+                    onSubmit={e => { e.preventDefault(); void handleRename(user.id, nickDraft); }}>
+                    <div className="flex gap-2">
+                      <input
+                        value={nickDraft}
+                        onChange={e => setNickDraft(e.target.value)}
+                        maxLength={24}
+                        placeholder={`Parādāmais vārds (tukšs = ${user.username})`}
+                        autoFocus
+                        className="flex-1 bg-[var(--surface-2)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-sm text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)] transition-colors"
+                      />
+                      <button type="submit" disabled={savingNick}
+                        className="bg-[var(--primary)] hover:bg-[var(--primary-dark)] disabled:opacity-50 text-white text-xs font-semibold rounded-lg px-4 py-1.5 transition-colors">
+                        {savingNick ? 'Saglabā...' : 'Saglabāt'}
+                      </button>
+                      {user.nickname && (
+                        <button type="button" disabled={savingNick} onClick={() => void handleRename(user.id, '')}
+                          className="text-xs text-[var(--foreground)]/40 hover:text-[var(--foreground)] transition-colors px-2">
+                          Noņemt
+                        </button>
+                      )}
+                      <button type="button" onClick={() => { setRenamingId(null); setNickError(''); }}
+                        className="text-xs text-[var(--foreground)]/40 hover:text-[var(--foreground)] transition-colors px-2">
+                        Atcelt
+                      </button>
+                    </div>
+                    <p className={`m-0 text-xs ${nickError ? 'text-[var(--primary)]' : 'text-[var(--foreground)]/40'}`}>
+                      {nickError || `Redzams visur lapā. Ielogojas joprojām ar „${user.username}”.`}
+                    </p>
+                  </form>
+                )}
                 {changingPassId === user.id && (
                   <div className="mt-3 flex gap-2">
                     <input

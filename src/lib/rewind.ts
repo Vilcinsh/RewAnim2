@@ -62,7 +62,7 @@ function streak(days: string[]): number {
 
 export function getRewind(userId: number, year: number): Rewind | null {
   const db = getDb();
-  const user = db.prepare('SELECT username FROM users WHERE id = ?').get(userId) as { username: string } | undefined;
+  const user = db.prepare('SELECT COALESCE(nickname, username) AS username FROM users WHERE id = ?').get(userId) as { username: string } | undefined;
   if (!user) return null;
   const from = `${year}-01-01`, to = `${year}-12-31`;
   const fromTs = `${year}-01-01 00:00:00`, toTs = `${year + 1}-01-01 00:00:00`;
@@ -128,7 +128,7 @@ export function getRewind(userId: number, year: number): Rewind | null {
   const hours = hoursArr.reduce((a, b) => a + b, 0) >= 2 * 3600 ? hoursArr : null;
 
   const friends = (db.prepare(`
-    SELECT u.id, u.username, COALESCE(SUM(wt.seconds), 0) s FROM users u
+    SELECT u.id, COALESCE(u.nickname, u.username) AS username, COALESCE(SUM(wt.seconds), 0) s FROM users u
     LEFT JOIN watch_time wt ON wt.user_id = u.id AND wt.day BETWEEN ? AND ?
     GROUP BY u.id ORDER BY s DESC
   `).all(from, to) as { id: number; username: string; s: number }[])
@@ -147,7 +147,7 @@ export function getRewind(userId: number, year: number): Rewind | null {
     }
     const [buddyId, times] = [...together].sort((a, b) => b[1] - a[1])[0] ?? [];
     const buddyName = buddyId != null
-      ? (db.prepare('SELECT username FROM users WHERE id = ?').get(buddyId) as { username: string } | undefined)?.username
+      ? (db.prepare('SELECT COALESCE(nickname, username) AS username FROM users WHERE id = ?').get(buddyId) as { username: string } | undefined)?.username
       : undefined;
     party = {
       count: partyRows.length,

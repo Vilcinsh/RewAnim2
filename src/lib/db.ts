@@ -152,6 +152,10 @@ function initSchema(db: Database.Database) {
     );
   `);
 
+  // Display name set by an admin (login stays `username`).
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+  if (!userCols.some(c => c.name === 'nickname')) db.exec('ALTER TABLE users ADD COLUMN nickname TEXT');
+
   // First run with the new table: seed it from the old per-episode history
   // (best available guess) so the leaderboard doesn't start from zero.
   if (!hadWatchTime) {

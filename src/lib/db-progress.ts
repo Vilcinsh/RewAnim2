@@ -323,7 +323,7 @@ function weeklyStats() {
   const from = siteDay(-7);
   const to = siteDay(-1);
   const watchers = (db.prepare(`
-    SELECT wt.user_id, u.username,
+    SELECT wt.user_id, COALESCE(u.nickname, u.username) AS username,
       SUM(wt.seconds) AS total_seconds,
       COUNT(DISTINCT wt.anime_id) AS anime_count
     FROM watch_time wt
@@ -401,4 +401,9 @@ export function addWatchTime(userId: number, animeId: number, seconds: number): 
 export function recordCompletion(userId: number, animeId: number): void {
   getDb().prepare('INSERT OR IGNORE INTO completions (user_id, anime_id, year, completed_at) VALUES (?, ?, ?, ?)')
     .run(userId, animeId, Number(siteDay().slice(0, 4)), Date.now());
+}
+
+/** Forget the cached weekly leaderboard (e.g. after a rename), so names update now. */
+export function resetWeeklyStatsCache(): void {
+  statsMemo.__weeklyStats = undefined;
 }
