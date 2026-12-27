@@ -9,6 +9,9 @@ import { strings } from '@/lib/strings';
 import HomeHero, { type HeroSlide } from '@/components/home/HomeHero';
 import ContinueWatching, { type ContinueMedia } from '@/components/home/ContinueWatching';
 import LiveParties from '@/components/home/LiveParties';
+import Link from 'next/link';
+import { rewindSeason, rewindYear } from '@/lib/rewind';
+import getDb from '@/lib/db';
 import { getLiveParties } from '@/lib/party-list';
 import SectionRow from '@/components/ui/SectionRow';
 import AnimeCard from '@/components/AnimeCard';
@@ -24,6 +27,10 @@ export default async function DashboardPage() {
   const [dayStart, dayEnd] = dayBounds(now);
 
   const continueItems = userId ? getContinueWatching(userId, 20) : [];
+  // Rewind banner: in season, and only if there's something of this year to recap.
+  const showRewind = !!userId && rewindSeason() && !!getDb()
+    .prepare('SELECT 1 FROM watch_time WHERE user_id = ? AND day BETWEEN ? AND ? LIMIT 1')
+    .get(userId, `${rewindYear()}-01-01`, `${rewindYear()}-12-31`);
   const watchlistIds = new Set(userId ? getWatchlist(userId).map(w => w.animeId) : []);
   // "Because you watched" sources: the two most recently watched titles.
   const recSources = [...new Set(continueItems.map(c => c.animeId))].slice(0, 2);
@@ -91,6 +98,18 @@ export default async function DashboardPage() {
       <HomeHero slides={slides} />
       <div className={`relative mx-auto flex max-w-[1800px] flex-col gap-11 px-4 pb-24 md:px-8 lg:pb-16 ${slides.length ? 'mt-4' : ''}`}
         style={slides.length ? undefined : { paddingTop: 'calc(var(--header-h) + 24px)' }}>
+
+        {showRewind && (
+          <Link href="/rewind"
+            className="group flex flex-wrap items-center justify-between gap-4 rounded-panel p-5 text-white transition-transform hover:scale-[1.01]"
+            style={{ background: 'linear-gradient(120deg, #e50914 0%, #7c3aed 55%, #db2777 100%)' }}>
+            <span className="flex flex-col gap-1">
+              <span className="text-xl font-black">⏪ {strings.rewind.banner(rewindYear())}</span>
+              <span className="text-sm text-white/85">{strings.rewind.bannerSub}</span>
+            </span>
+            <span className="rounded-full bg-white px-4 py-2 text-sm font-bold text-black">{strings.rewind.bannerCta} →</span>
+          </Link>
+        )}
 
         <LiveParties initial={liveParties} />
 

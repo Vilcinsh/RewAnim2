@@ -9,6 +9,7 @@ import Badge from '@/components/ui/Badge';
 import ProgressBar from '@/components/ui/ProgressBar';
 import EmptyState from '@/components/ui/EmptyState';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import MalAccountCard from '@/components/MalAccountCard';
 import { ChevronDownIcon, XIcon, CheckIcon } from '@/components/ui/icons';
 import { useLite, setLite } from '@/lib/lite';
 import { useSeasonalOn, setSeasonalOn } from '@/lib/seasonal';
@@ -42,6 +43,8 @@ type Props = {
   history: HistoryItem[];
   watchlist: WatchlistEntry[];
   tab: Tab;
+  /** Result of a MyAnimeList connect attempt (?mal=…), shown on the settings tab. */
+  malFlash?: string | null;
 };
 
 const P = strings.profile;
@@ -70,7 +73,7 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: () =
   );
 }
 
-export default function ProfileClient({ username, createdAt, rank, topGenre, prefs, stats, history, watchlist, tab }: Props) {
+export default function ProfileClient({ username, createdAt, rank, topGenre, prefs, stats, history, watchlist, tab, malFlash = null }: Props) {
   const [wl, setWl] = useState(watchlist);
   const [status, setStatus] = useState<Status | 'all'>('all');
   const [sort, setSort] = useState<SortKey>('new');
@@ -240,7 +243,12 @@ export default function ProfileClient({ username, createdAt, rank, topGenre, pre
         )
       )}
 
-      {tab === 'settings' && <Settings prefs={prefs} />}
+      {tab === 'settings' && (
+        <div className="flex flex-col gap-6">
+          <Settings prefs={prefs} />
+          <MalAccountCard flash={malFlash} />
+        </div>
+      )}
     </div>
   );
 }

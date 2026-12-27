@@ -53,3 +53,54 @@ export function deleteParty(id: string): void {
 export function purgeParties(): number {
   return getDb().prepare('DELETE FROM watch_parties WHERE updated_at <= ?').run(Date.now() - PARTY_TTL_MS).changes;
 }
+
+// ── Rewind data ───────────────────────────────────────────────────────────
+
+/** Someone's stretch in a party: added to their row (time, companions, anime seen). */
+export function logPartyPresence(partyId: string, userId: number, seconds: number, companions: number[], animeIds: number[]): void {
+  if (!Number.isInteger(userId) || seconds < 1) return;
+  const db = getDb();
+  const now = Date.now();
+  const row = db.prepare('SELECT companions_json, anime_json FROM party_log WHERE party_id = ? AND user_id = ?')
+    .get(partyId, userId) as { companions_json: string; anime_json: string } | undefined;
+  const merge = (json: string | undefined, more: number[]) => {
+    let prev: number[] = [];
+    try { prev = JSON.parse(json ?? '[]'); } catch { /* start over */ }
+    return JSON.stringify([...new Set([...prev, ...more])].filter(n => Number.isInteger(n) && n !== userId));
+  };
+  db.prepare(`
+    INSERT INTO party_log (party_id, user_id, seconds, companions_json, anime_json, first_at, last_at)
+    VALUES (@party, @user, @s, @c, @a, @now, @now)
+    ON CONFLICT(party_id, user_id) DO UPDATE SET seconds = seconds + @s, companions_json = @c, anime_json = @a, last_at = @now
+  `).run({
+    party: partyId, user: userId, s: Math.round(seconds), now,
+    c: merge(row?.companions_json, companions),
+    a: JSON.stringify([...new Set([...(JSON.parse(row?.anime_json ?? '[]') as number[]), ...animeIds])]),
+  });
+}
+
+const reactionBuffer = new Map<string, number>();
+
+/** Counted in memory (reactions come in bursts), written by flushReactions(). */
+export function countReaction(userId: number, emoji: string): void {
+  if (!Number.isInteger(userId)) return;
+  const key = `${userId}\u0000${emoji}`;
+  reactionBuffer.set(key, (reactionBuffer.get(key) ?? 0) + 1);
+}
+
+export function flushReactions(year: number): void {
+  if (!reactionBuffer.size) return;
+  const db = getDb();
+  const upsert = db.prepare(`
+    INSERT INTO reaction_counts (user_id, year, emoji, n) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, year, emoji) DO UPDATE SET n = n + excluded.n
+  `);
+  const entries = [...reactionBuffer];
+  reactionBuffer.clear();
+  db.transaction(() => {
+    for (const [key, n] of entries) {
+      const [user, emoji] = key.split('\u0000');
+      upsert.run(Number(user), year, emoji, n);
+    }
+  })();
+}

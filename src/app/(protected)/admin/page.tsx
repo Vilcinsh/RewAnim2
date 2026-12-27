@@ -2,6 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import SourceHealthPanel from '@/components/admin/SourceHealthPanel';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+
+type AdminTab = 'users' | 'sources';
+const TAB_KEY = 'rew:admin-tab';
 
 type User = {
   id: number;
@@ -22,6 +26,19 @@ export default function AdminPage() {
   const [changingPassId, setChangingPassId] = useState<number | null>(null);
   const [newPass, setNewPass] = useState('');
   const [savingPass, setSavingPass] = useState(false);
+  const [tab, setTab] = useState<AdminTab>('users');
+
+  // Remember the last tab on this device.
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try { if (localStorage.getItem(TAB_KEY) === 'sources') setTab('sources'); } catch { /* storage blocked */ }
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
+  function pickTab(t: AdminTab) {
+    setTab(t);
+    try { localStorage.setItem(TAB_KEY, t); } catch { /* storage blocked */ }
+  }
 
   async function fetchUsers() {
     const res = await fetch('/api/admin/users');
@@ -30,7 +47,11 @@ export default function AdminPage() {
     setLoading(false);
   }
 
-  useEffect(() => { fetchUsers(); }, []);
+  // Deferred a tick: the fetch sets state, which shouldn't happen synchronously in the effect.
+  useEffect(() => {
+    const id = setTimeout(fetchUsers, 0);
+    return () => clearTimeout(id);
+  }, []);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -82,11 +103,19 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="container mx-auto px-4 pt-20 pb-8 max-w-3xl">
-      <h1 className="text-2xl font-bold text-[var(--foreground)] mb-8">
-        Admin panelis
-      </h1>
+    <div className={`container mx-auto px-4 pt-20 pb-8 ${tab === 'sources' ? 'max-w-5xl' : 'max-w-3xl'}`}>
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="m-0 text-2xl font-bold text-[var(--foreground)]">
+          Admin panelis
+        </h1>
+        <SegmentedControl label="Sadaļa" tone="accent" value={tab} onChange={pickTab}
+          options={[
+            { value: 'users', label: `Lietotāji${loading ? '' : ` (${users.length})`}` },
+            { value: 'sources', label: 'Avotu veselība' },
+          ]} />
+      </div>
 
+      {tab === 'users' && (<>
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 mb-8">
         <h2 className="text-base font-semibold text-[var(--foreground)] mb-4">Pievienot lietotāju</h2>
         <form onSubmit={handleCreate} className="space-y-4">
@@ -220,9 +249,9 @@ export default function AdminPage() {
         )}
       </div>
 
-      <div className="mt-6">
-        <SourceHealthPanel />
-      </div>
+      </>)}
+
+      {tab === 'sources' && <SourceHealthPanel />}
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import { auth } from '@/lib/auth';
-import MalAccountCard from '@/components/MalAccountCard';
 import { redirect } from 'next/navigation';
 import {
   getPreferences, getUserStats, getWatchHistory, getWatchlist, getUserTopGenres, getWeeklyTopWatchers, getEpisodeHighWater,
@@ -67,7 +66,6 @@ export default async function ProfilePage({ searchParams }: Props) {
 
   return (
     <div className="mx-auto max-w-[1800px] px-4 pb-24 md:px-8 lg:pb-16" style={{ paddingTop: 'calc(var(--header-h) + 32px)' }}>
-      <MalAccountCard flash={mal && /^[a-z]{1,20}$/.test(mal) ? mal : null} />
       <ProfileClient
         username={session.user.name ?? 'User'}
         createdAt={createdAt}
@@ -77,7 +75,8 @@ export default async function ProfilePage({ searchParams }: Props) {
         stats={stats}
         history={history}
         watchlist={entries}
-        tab={TABS.includes(tab as Tab) ? (tab as Tab) : 'watchlist'}
+        tab={TABS.includes(tab as Tab) ? (tab as Tab) : mal ? 'settings' : 'watchlist'}
+        malFlash={mal && /^[a-z]{1,20}$/.test(mal) ? mal : null}
       />
     </div>
   );

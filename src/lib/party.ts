@@ -11,7 +11,8 @@
 
 import { randomBytes } from 'node:crypto';
 import { PARTY_REACTIONS } from './party-shared';
-import { deleteParty, loadParty, purgeParties, saveParty } from './party-store';
+import { countReaction, deleteParty, flushReactions, loadParty, logPartyPresence, purgeParties, saveParty } from './party-store';
+import { siteDay } from './time';
 
 export type PartySource =
   | { lang: 'ru'; tid: number | null }
@@ -65,6 +66,9 @@ type Member = {
   /** First joined — who gets control next if the host disappears. */
   joinedAt: number;
   drift: number | null;
+  /** Rewind: since when connected (null = not now), and which anime they were here for. */
+  presentSince: number | null;
+  animeSeen: Set<number>;
 };
 
 type Room = {
@@ -100,6 +104,7 @@ const g = globalThis as unknown as {
   __partyRooms?: Map<string, Room>;
   __partyGc?: ReturnType<typeof setInterval>;
   __partyPurgedAt?: number;
+  __partyReactFlushAt?: number;
 };
 /** How often expired rooms are swept out of the database. */
 const PURGE_EVERY_MS = 10 * 60_000;
@@ -187,11 +192,22 @@ function persist(r: Room) {
   } catch (e) { console.warn('[party] save failed', e); }
 }
 
+/** Rewind: book the time this person has been here since `presentSince`. */
+function logPresence(r: Room, m: Member, now: number) {
+  if (m.presentSince == null) return;
+  const seconds = (now - m.presentSince) / 1000;
+  m.presentSince = null;
+  const companions = [...r.members.keys()].filter(id => id !== m.id).map(Number);
+  try { logPartyPresence(r.id, Number(m.id), seconds, companions, [...m.animeSeen]); } catch { /* recap data only */ }
+}
+
 /**
  * `forget`: the host ended it — gone for good. Otherwise the room only leaves
  * memory (nobody there for a while) and its backup keeps the link alive.
  */
 function closeRoom(r: Room, forget = false) {
+  const now = Date.now();
+  for (const m of r.members.values()) logPresence(r, m, now);
   if (forget) { try { deleteParty(r.id); } catch { /* best effort */ } }
   else persist(r);
   rooms.delete(r.id);
@@ -207,6 +223,10 @@ function closeRoom(r: Room, forget = false) {
 if (g.__partyGc) clearInterval(g.__partyGc);
 g.__partyGc = setInterval(() => {
   const now = Date.now();
+  if (now - (g.__partyReactFlushAt ?? 0) > 10_000) {
+    g.__partyReactFlushAt = now;
+    try { flushReactions(Number(siteDay().slice(0, 4))); } catch { /* retried next time */ }
+  }
   if (now - (g.__partyPurgedAt ?? 0) > PURGE_EVERY_MS) {
     g.__partyPurgedAt = now;
     try { purgeParties(); } catch { /* retried next time */ }
@@ -316,10 +336,13 @@ export function joinRoom(r: Room, user: { id: string; name: string }, sub: Subsc
     m = {
       id: user.id, name: user.name, conns: 0, buffering: false, bufferingSince: 0, lastChat: 0,
       reactTokens: REACT_BURST, reactAt: now, joinedAt: now, drift: null,
+      presentSince: null, animeSeen: new Set(),
     };
     r.members.set(user.id, m);
   }
   m.conns += 1;
+  m.presentSince ??= now;
+  m.animeSeen.add(r.animeId);
   r.subs.add(sub);
   r.emptySince = null;
   if (user.id === r.hostId) r.hostAwaySince = null;
@@ -336,6 +359,7 @@ export function joinRoom(r: Room, user: { id: string; name: string }, sub: Subsc
     if (m.conns === 0) {
       m.buffering = false;
       m.drift = null;
+      logPresence(r, m, Date.now());
       if (m.id === r.hostId) r.hostAwaySince = Date.now();
     }
     if (r.subs.size === 0) r.emptySince = Date.now();
@@ -396,6 +420,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       if (a.animeId !== r.animeId || a.ep !== r.ep) {
         // New episode: everyone starts from the top together.
         r.animeId = a.animeId;
+        for (const x of r.members.values()) if (x.conns > 0) x.animeSeen.add(a.animeId);
         r.ep = a.ep;
         r.position = 0;
         r.at = now;
@@ -435,6 +460,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       m.reactAt = now;
       if (m.reactTokens < 1) return { ok: true }; // over the limit: dropped quietly
       m.reactTokens -= 1;
+      countReaction(Number(userId), a.emoji);
       emit(r, 'react', { id: randomBytes(4).toString('hex'), emoji: a.emoji, name: m.name, userId });
       return { ok: true };
     }

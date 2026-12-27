@@ -1,5 +1,5 @@
 import getDb from './db';
-import { siteDay } from './time';
+import { siteDay, siteHour } from './time';
 
 export type UserPreferences = {
   language: 'ru' | 'en';
@@ -384,8 +384,21 @@ export function addWatchTime(userId: number, animeId: number, seconds: number): 
   const add = Math.floor(Math.min(seconds, allowance, MAX_REPORT_S));
   lastAt.set(userId, now);
   if (add <= 0) return;
-  getDb().prepare(`
+  const day = siteDay();
+  const db = getDb();
+  db.prepare(`
     INSERT INTO watch_time (user_id, day, anime_id, seconds) VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id, day, anime_id) DO UPDATE SET seconds = seconds + excluded.seconds
-  `).run(userId, siteDay(), animeId, add);
+  `).run(userId, day, animeId, add);
+  // Rewind: when in the day people watch.
+  db.prepare(`
+    INSERT INTO watch_hours (user_id, year, hour, seconds) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, year, hour) DO UPDATE SET seconds = seconds + excluded.seconds
+  `).run(userId, Number(day.slice(0, 4)), siteHour(), add);
+}
+
+/** Rewind: the last episode of a series was finished here. Once per anime per year. */
+export function recordCompletion(userId: number, animeId: number): void {
+  getDb().prepare('INSERT OR IGNORE INTO completions (user_id, anime_id, year, completed_at) VALUES (?, ?, ?, ?)')
+    .run(userId, animeId, Number(siteDay().slice(0, 4)), Date.now());
 }

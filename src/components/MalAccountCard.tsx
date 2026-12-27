@@ -36,7 +36,7 @@ export default function MalAccountCard({ flash }: { flash: string | null }) {
   const flashText = flash ? M.flash[flash] : null;
 
   return (
-    <section aria-label={M.title} className="mb-6 flex flex-col gap-3 rounded-panel border border-line bg-surface p-5">
+    <section aria-label={M.title} className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <h2 className="m-0 text-[15px] font-bold">{M.title}</h2>
@@ -50,7 +50,7 @@ export default function MalAccountCard({ flash }: { flash: string | null }) {
             {M.disconnect}
           </button>
         ) : (
-          <a href="/api/mal/connect?return=/profile"
+          <a href={`/api/mal/connect?return=${encodeURIComponent('/profile?tab=settings')}`}
             className="flex h-9 items-center rounded-btn bg-[#2e51a2] px-3.5 text-[13px] font-semibold text-white transition-colors hover:brightness-110 pointer-coarse:h-11">
             {M.connect}
           </a>

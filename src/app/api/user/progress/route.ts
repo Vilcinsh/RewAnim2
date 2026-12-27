@@ -1,7 +1,7 @@
 import { auth } from '@/lib/auth';
 import { syncWatchedEpisode } from '@/lib/mal';
 import {
-  upsertProgress, addWatchTime, getWatchedEpisodes,
+  upsertProgress, addWatchTime, recordCompletion, getWatchedEpisodes,
   getContinueWatching, getWatchHistory, getUserStats,
 } from '@/lib/db-progress';
 import { NextResponse } from 'next/server';
@@ -52,8 +52,10 @@ export async function POST(req: Request) {
   // Finished an episode (85 %+): move the linked MAL list along, if the user asked for that.
   const malId = Number(mal_id);
   const watched = Number(watched_seconds), duration = Number(duration_seconds);
-  if (Number.isInteger(malId) && malId > 0 && duration > 0 && watched / duration >= 0.85) {
-    const total = Number(total_episodes);
+  const finished = duration > 0 && watched / duration >= 0.85;
+  const total = Number(total_episodes);
+  if (finished && Number.isInteger(total) && total > 0 && Number(episode) >= total) recordCompletion(userId, Number(anime_id));
+  if (Number.isInteger(malId) && malId > 0 && finished) {
     void syncWatchedEpisode(userId, malId, Number(episode), Number.isInteger(total) && total > 0 ? total : null);
   }
   return NextResponse.json({ ok: true });

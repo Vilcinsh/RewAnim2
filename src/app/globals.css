@@ -324,3 +324,17 @@ html.player-fs { overflow: hidden; }
 html.player-fs body * { visibility: hidden; }
 html.player-fs [data-player-fs],
 html.player-fs [data-player-fs] * { visibility: visible; }
+
+/* Rewind (components/rewind/RewindStory.tsx): each slide rises in; bars grow. */
+@keyframes rewind-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes rewind-bar { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes rewind-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.rewind-in { animation: rewind-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.rewind-bar { transform-origin: bottom; animation: rewind-bar 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.rewind-grow { transform-origin: left; animation: rewind-grow 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .rewind-in, .rewind-bar, .rewind-grow { animation: none; }
+}

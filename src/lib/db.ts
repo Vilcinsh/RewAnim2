@@ -102,6 +102,43 @@ function initSchema(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS source_checks_at ON source_checks(at);
 
+    -- ── Rewind (yearly recap) data ─────────────────────────────────────
+    -- Seconds watched per hour of the day (Europe/Riga) — "night owl".
+    CREATE TABLE IF NOT EXISTS watch_hours (
+      user_id INTEGER NOT NULL,
+      year INTEGER NOT NULL,
+      hour INTEGER NOT NULL,
+      seconds INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, year, hour)
+    );
+    -- One row per person per watch party: time spent in it, who else was
+    -- there, which anime. Kept (unlike watch_parties) for the recap.
+    CREATE TABLE IF NOT EXISTS party_log (
+      party_id TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      seconds INTEGER NOT NULL DEFAULT 0,
+      companions_json TEXT NOT NULL DEFAULT '[]',
+      anime_json TEXT NOT NULL DEFAULT '[]',
+      first_at INTEGER NOT NULL,
+      last_at INTEGER NOT NULL,
+      PRIMARY KEY (party_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS reaction_counts (
+      user_id INTEGER NOT NULL,
+      year INTEGER NOT NULL,
+      emoji TEXT NOT NULL,
+      n INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, year, emoji)
+    );
+    -- Finished the last episode of a series here.
+    CREATE TABLE IF NOT EXISTS completions (
+      user_id INTEGER NOT NULL,
+      anime_id INTEGER NOT NULL,
+      year INTEGER NOT NULL,
+      completed_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, anime_id, year)
+    );
+
     -- Linked MyAnimeList accounts. Tokens are stored encrypted (lib/mal.ts).
     CREATE TABLE IF NOT EXISTS mal_accounts (
       user_id INTEGER PRIMARY KEY,
