@@ -1,4 +1,5 @@
 import { auth } from '@/lib/auth';
+import { syncWatchedEpisode } from '@/lib/mal';
 import {
   upsertProgress, addWatchTime, getWatchedEpisodes,
   getContinueWatching, getWatchHistory, getUserStats,
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const userId = Number(session.user.id);
   const body = await req.json();
-  const { anime_id, anime_title, cover_image, episode, watched_seconds, duration_seconds, genres, played_seconds } = body;
+  const { anime_id, anime_title, cover_image, episode, watched_seconds, duration_seconds, genres, played_seconds, mal_id, total_episodes } = body;
   if (!anime_id || !episode) return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
   upsertProgress(
     userId,
@@ -48,5 +49,12 @@ export async function POST(req: Request) {
   );
   // Time actually played since the last save — feeds the weekly leaderboard.
   if (played_seconds != null) addWatchTime(userId, Number(anime_id), Number(played_seconds));
+  // Finished an episode (85 %+): move the linked MAL list along, if the user asked for that.
+  const malId = Number(mal_id);
+  const watched = Number(watched_seconds), duration = Number(duration_seconds);
+  if (Number.isInteger(malId) && malId > 0 && duration > 0 && watched / duration >= 0.85) {
+    const total = Number(total_episodes);
+    void syncWatchedEpisode(userId, malId, Number(episode), Number.isInteger(total) && total > 0 ? total : null);
+  }
   return NextResponse.json({ ok: true });
 }

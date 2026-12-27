@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { createHash } from 'crypto';
+import { randomBytes, scryptSync } from 'crypto';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -27,7 +27,11 @@ db.exec(`
 
 const [,, username = 'admin', password = 'changeme'] = process.argv;
 
-const hash = createHash('sha256').update(password + AUTH_SECRET).digest('hex');
+// Same format as src/lib/users.ts (scrypt, per-user salt).
+const salt = randomBytes(16);
+const hash = ['scrypt', 16384, 8, 1, salt.toString('base64'),
+  scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 }).toString('base64')].join('$');
+void AUTH_SECRET; // only the old sha256 format needed it
 
 try {
   db.prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)').run(username, hash, 'admin');

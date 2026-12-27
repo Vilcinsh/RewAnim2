@@ -74,6 +74,45 @@ function initSchema(db: Database.Database) {
       PRIMARY KEY (user_id, day, anime_id)
     );
     CREATE INDEX IF NOT EXISTS watch_time_day ON watch_time(day);
+
+    -- Watch parties, so a room survives a server restart / deploy. Rooms live
+    -- in memory (lib/party.ts); this is their backup, removed 24 h after the
+    -- room's last activity (times in ms).
+    CREATE TABLE IF NOT EXISTS watch_parties (
+      id TEXT PRIMARY KEY,
+      host_id TEXT NOT NULL,
+      anime_id INTEGER NOT NULL,
+      ep INTEGER NOT NULL,
+      source_json TEXT NOT NULL,
+      position REAL NOT NULL DEFAULT 0,
+      chat_json TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS watch_parties_updated ON watch_parties(updated_at);
+
+    -- Source health for the admin page: one row per probe / playback result,
+    -- kept 7 days (time in ms).
+    CREATE TABLE IF NOT EXISTS source_checks (
+      source TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ok INTEGER NOT NULL,
+      ms INTEGER,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS source_checks_at ON source_checks(at);
+
+    -- Linked MyAnimeList accounts. Tokens are stored encrypted (lib/mal.ts).
+    CREATE TABLE IF NOT EXISTS mal_accounts (
+      user_id INTEGER PRIMARY KEY,
+      mal_user_id INTEGER NOT NULL,
+      mal_name TEXT NOT NULL,
+      access_token TEXT NOT NULL,
+      refresh_token TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      auto_sync INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // First run with the new table: seed it from the old per-episode history

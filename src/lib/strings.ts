@@ -212,6 +212,47 @@ export const strings = {
     alertYouHost: 'You’re the host now',
   },
 
+  watchStatus: {
+    watched: 'Watched',
+    watching: 'Watching',
+    plan: 'Plan',
+    onHold: 'On hold',
+    dropped: 'Dropped',
+  },
+
+  mal: {
+    title: 'MyAnimeList',
+    connect: 'Connect MyAnimeList',
+    connectHint: 'Rate and track this anime on your MAL list from here.',
+    connectedAs: (name: string) => `Connected as ${name}`,
+    disconnect: 'Disconnect',
+    notConfigured: 'MyAnimeList isn’t set up on this site yet (admin: add MAL_CLIENT_ID).',
+    status: 'Status',
+    score: 'Score',
+    episodes: 'Episodes',
+    notOnList: 'Not on list',
+    statuses: {
+      watching: 'Watching', completed: 'Completed', on_hold: 'On hold', dropped: 'Dropped', plan_to_watch: 'Plan to watch',
+    } as Record<string, string>,
+    noScore: '—',
+    saved: 'Saved to MAL',
+    saveFailed: 'MAL didn’t accept that — try again.',
+    loadFailed: 'Couldn’t reach MyAnimeList.',
+    markCompleted: 'Mark completed',
+    plusOne: '+1 episode',
+    autoSync: 'Update MAL as I watch',
+    autoSyncHint: 'When you finish an episode here, MAL’s episode count goes up (never down), and it’s marked completed after the last one.',
+    hereWatched: (n: number, total: number | null) => total ? `Watched here: ${n} / ${total} ep` : `Watched here: ${n} ep`,
+    hereNone: 'Not watched here yet',
+    hereDone: 'Watched here — all episodes',
+    flash: {
+      connected: 'MyAnimeList connected.',
+      failed: 'Couldn’t connect MyAnimeList. Try again.',
+      denied: 'MyAnimeList connection was cancelled.',
+      unconfigured: 'MyAnimeList isn’t set up on this site yet.',
+    } as Record<string, string>,
+  },
+
   catalog: {
     title: 'Catalog',
     showing: (n: number) => `${n} titles`,

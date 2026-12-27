@@ -10,6 +10,7 @@ import PartyOverlay from '@/components/party/PartyOverlay';
 import PartyPanel from '@/components/party/PartyPanel';
 import { MegaplayBridge } from '@/components/party/megaplayBridge';
 import { VidriftBridge } from '@/components/party/vidriftBridge';
+import { reportSource } from '@/lib/source-report';
 import { NEVER_SHIELD, SHIELD_SANDBOX, setShield, shieldOn, useShieldPrefs } from '@/lib/embed-shield';
 import type { PartySource } from '@/lib/party';
 
@@ -70,6 +71,8 @@ type Props = {
   partyId?: string | null;
   /** Saved position (seconds) to resume this episode from, if unfinished. */
   resumeAt?: number | null;
+  /** The series' episode count (for MAL auto-sync: last one = completed). */
+  totalEpisodes?: number | null;
   /** Shown on the player's "next episode" card. */
   nextEpisode?: { label: string; title: string | null; image: string | null } | null;
 };
@@ -225,7 +228,7 @@ function savePreferredVoice(animeId: number, tid: number) {
 /** How many teams to try before giving up when the preferred one lacks this episode. */
 const VOICE_FALLBACK_TRIES = 6;
 
-export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null }: Props) {
+export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null, totalEpisodes = null }: Props) {
   const [showAllVoices, setShowAllVoices] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const autoLoadSeq = useRef(0);
@@ -266,10 +269,22 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   const [skipData, setSkipData] = useState<SkipTimes & { key: string }>({ key: '', intro: null, outro: null });
   /** Length (whole seconds) of the stream playing now — sent to AniSkip, used to align. */
   const [streamLen, setStreamLen] = useState<number | null>(null);
+  // Source health: the stream on screen really started (its metadata loaded).
+  const playingSourceRef = useRef<string | null>(null);
+  const reportedPlayRef = useRef<string | null>(null);
   const handleDuration = useCallback((d: number) => {
+    const src = playingSourceRef.current;
+    if (src && reportedPlayRef.current !== src) { reportedPlayRef.current = src; reportSource(src.split('|')[0], 'play', true); }
     const r = Math.round(d);
     setStreamLen(prev => (prev !== null && Math.abs(prev - r) < 1 ? prev : r));
   }, []);
+  // What's on screen, as "<source>|<url>" (see handleDuration).
+  useEffect(() => {
+    const url = lang === 'ru' ? streamUrl : enStreamUrl;
+    const name = lang === 'ru' ? 'kodik' : activeKey;
+    playingSourceRef.current = url && name ? `${name}|${url}` : null;
+  });
+
   const [loadingTranslations, setLoadingTranslations] = useState(false);
   const [loadingStream, setLoadingStream] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -377,7 +392,9 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     watched_seconds: Math.floor(currentTime),
     duration_seconds: Math.floor(duration),
     genres,
-  }), [animeId, animeTitle, coverImage, currentEp, genres]);
+    mal_id: malId,
+    total_episodes: totalEpisodes,
+  }), [animeId, animeTitle, coverImage, currentEp, genres, malId, totalEpisodes]);
 
   // Exact playhead for this episode, so a source/voice/language switch (a new
   // stream, maybe a new player) continues from it instead of from 0:00.
@@ -482,9 +499,11 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   }, [prefsLoaded]);
 
   async function probeCombo(combo: EnCombo, animeId: number, currentEp: number) {
+    const started = performance.now();
     try {
       const res = await fetch(comboUrl(combo, animeId, currentEp));
       const data = await res.json();
+      reportSource(comboKey(combo), 'probe', !!data.streamUrl, performance.now() - started);
       return {
         key: comboKey(combo),
         streamUrl: data.streamUrl as string | null,
@@ -492,6 +511,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
         streamType: parseStreamType(data.streamType),
       };
     } catch {
+      reportSource(comboKey(combo), 'probe', false, performance.now() - started);
       return { key: comboKey(combo), streamUrl: null, subtitleUrl: null, streamType: 'hls' as const };
     }
   }
@@ -714,6 +734,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // over a single bad request.
   const handleEnFatalError = useCallback(() => {
     if (!activeKey) return;
+    reportSource(activeKey, 'play', false);
     const activeLang = enComboByKey.get(activeKey)?.lang;
     enFailedRef.current.add(activeKey);
 
@@ -777,11 +798,13 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     for (const t of order) {
       setSelectedTid(t.id);
       let url: string | null = null;
+      const started = performance.now();
       try {
         const res = await fetch(`/api/kodik?action=stream&mal_id=${malId}&ep=${currentEp}&tid=${t.id}`);
         const data = await res.json();
         url = data.streamUrl ?? null;
       } catch { /* try the next team */ }
+      reportSource('kodik', 'probe', !!url, performance.now() - started);
       if (seq !== autoLoadSeq.current) return; // episode/lang changed meanwhile
       if (url) {
         setStreamUrl(url);
@@ -1080,6 +1103,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // megaplayBridge.ts). Guests' sync loop drives it like a <video>; the
   // host's own clicks in it are read back and relayed to the room.
   const mpBridgeRef = useRef<MegaplayBridge | VidriftBridge | null>(null);
+  const activeKeyRef = useRef(activeKey);
+  useEffect(() => { activeKeyRef.current = activeKey; }, [activeKey]);
   // What VidRift should show as "up next", and what to do when it's clicked —
   // refs, so the bridge doesn't restart when they change.
   const nextInfoRef = useRef<{ allowed: boolean; ep: number; title: string | null; image: string | null }>({ allowed: false, ep: 0, title: null, image: null });
@@ -1118,6 +1143,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     const handle: PlayerHandle = { get video() { return b; }, play: g => b.play(g) };
     playerRef.current = handle;
     const unsub = b.subscribe(() => setMpAliveFor(url));
+    const playKey = activeKeyRef.current;
+    const unsubOk = b.subscribe(() => { unsubOk(); if (playKey) reportSource(playKey, 'play', true); });
     // Resume on MP too: jump once its player has answered.
     const startAt = getStartAtRef.current();
     const unsubStart = startAt === null ? () => {} : b.subscribe(() => {
@@ -1128,6 +1155,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
     return () => {
       offVidrift();
       unsub();
+      unsubOk();
       unsubStart();
       clearTimeout(dead);
       b.destroy();
@@ -1350,6 +1378,7 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       ) : (
         <VideoPlayer
           streamUrl={streamUrl}
+          onFatalError={() => reportSource('kodik', 'play', false)}
           intro={skipTimes.intro}
           outro={skipTimes.outro}
           onNextEpisode={onNextEpisode}

@@ -11,6 +11,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { PARTY_REACTIONS } from './party-shared';
+import { deleteParty, loadParty, purgeParties, saveParty } from './party-store';
 
 export type PartySource =
   | { lang: 'ru'; tid: number | null }
@@ -95,7 +96,13 @@ const REACT_PER_SEC = 6;
 const HOST_HANDOFF_MS = 30_000;
 
 // Survives dev-mode hot reloads, which re-evaluate this module.
-const g = globalThis as unknown as { __partyRooms?: Map<string, Room>; __partyGc?: ReturnType<typeof setInterval> };
+const g = globalThis as unknown as {
+  __partyRooms?: Map<string, Room>;
+  __partyGc?: ReturnType<typeof setInterval>;
+  __partyPurgedAt?: number;
+};
+/** How often expired rooms are swept out of the database. */
+const PURGE_EVERY_MS = 10 * 60_000;
 const onlineMembers = (r: Room) => [...r.members.values()].filter(m => m.conns > 0);
 const rooms: Map<string, Room> = (g.__partyRooms ??= new Map());
 
@@ -168,7 +175,25 @@ function promote(r: Room, toId?: string): boolean {
   return true;
 }
 
-function closeRoom(r: Room) {
+/** Back the room up (episode, source, settled position, chat) — see party-store.ts. */
+function persist(r: Room) {
+  try {
+    saveParty({
+      id: r.id, hostId: r.hostId, animeId: r.animeId, ep: r.ep,
+      sourceJson: JSON.stringify(r.source),
+      position: Math.max(0, currentPosition(r, Date.now())),
+      chatJson: JSON.stringify(r.chat),
+    });
+  } catch (e) { console.warn('[party] save failed', e); }
+}
+
+/**
+ * `forget`: the host ended it — gone for good. Otherwise the room only leaves
+ * memory (nobody there for a while) and its backup keeps the link alive.
+ */
+function closeRoom(r: Room, forget = false) {
+  if (forget) { try { deleteParty(r.id); } catch { /* best effort */ } }
+  else persist(r);
   rooms.delete(r.id);
   emit(r, 'closed', { now: Date.now() });
   for (const s of [...r.subs]) s.close();
@@ -182,10 +207,14 @@ function closeRoom(r: Room) {
 if (g.__partyGc) clearInterval(g.__partyGc);
 g.__partyGc = setInterval(() => {
   const now = Date.now();
+  if (now - (g.__partyPurgedAt ?? 0) > PURGE_EVERY_MS) {
+    g.__partyPurgedAt = now;
+    try { purgeParties(); } catch { /* retried next time */ }
+  }
   for (const r of rooms.values()) {
     if (r.emptySince && now - r.emptySince > EMPTY_ROOM_TTL_MS) { closeRoom(r); continue; }
     let changed = recompute(r, now);
-    if (r.hostAwaySince && now - r.hostAwaySince > HOST_HANDOFF_MS && promote(r)) changed = true;
+    if (r.hostAwaySince && now - r.hostAwaySince > HOST_HANDOFF_MS && promote(r)) { changed = true; persist(r); }
     if (changed) broadcastState(r);
   }
 }, 1000);
@@ -213,15 +242,51 @@ export function listRooms() {
   return out.sort((a, b) => Number(b.hostOnline) - Number(a.hostOnline) || b.watching - a.watching);
 }
 
+/**
+ * A live room, or one brought back from its backup (after a restart, or when
+ * an invite link is opened after everyone had left). A revived room starts
+ * paused where it was; the host takes over again when they join — or, if
+ * they don't, the usual hand-off passes control on.
+ */
 export function getRoom(id: string) {
-  return rooms.get(id) ?? null;
+  const live = rooms.get(id);
+  if (live) return live;
+  let stored;
+  try { stored = loadParty(id); } catch { stored = null; }
+  if (!stored) return null;
+  let source: PartySource;
+  let chat: ChatMessage[];
+  try {
+    source = JSON.parse(stored.sourceJson);
+    chat = JSON.parse(stored.chatJson);
+    if (!isSource(source) || !Array.isArray(chat)) return null;
+  } catch { return null; }
+  const now = Date.now();
+  const r: Room = {
+    id: stored.id,
+    hostId: stored.hostId,
+    animeId: stored.animeId,
+    ep: stored.ep,
+    source,
+    intentPlaying: false,
+    effectivePlaying: false,
+    position: stored.position,
+    at: now,
+    members: new Map(),
+    subs: new Set(),
+    chat: chat.slice(-CHAT_HISTORY),
+    emptySince: now,
+    hostAwaySince: now,
+  };
+  rooms.set(r.id, r);
+  return r;
 }
 
 export function createRoom(opts: {
   hostId: string; animeId: number; ep: number; source: PartySource; position: number; playing: boolean;
 }): string {
   let id: string;
-  do { id = randomBytes(6).toString('base64url'); } while (rooms.has(id));
+  do { id = randomBytes(6).toString('base64url'); } while (rooms.has(id) || loadParty(id));
   const now = Date.now();
   rooms.set(id, {
     id,
@@ -239,6 +304,7 @@ export function createRoom(opts: {
     emptySince: now,
     hostAwaySince: null,
   });
+  persist(rooms.get(id)!);
   return id;
 }
 
@@ -319,6 +385,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       r.intentPlaying = a.playing;
       recompute(r, now);
       broadcastState(r);
+      persist(r);
       return { ok: true };
     }
     case 'media': {
@@ -338,6 +405,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       }
       r.source = a.source;
       broadcastState(r);
+      persist(r);
       return { ok: true };
     }
     case 'buffering': {
@@ -358,6 +426,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       r.chat.push(msg);
       if (r.chat.length > CHAT_HISTORY) r.chat.splice(0, r.chat.length - CHAT_HISTORY);
       emit(r, 'chat', msg);
+      persist(r);
       return { ok: true };
     }
     case 'react': {
@@ -374,6 +443,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
       if (a.to !== undefined && typeof a.to !== 'string') break;
       if (!promote(r, a.to)) return { ok: false, status: 409, error: 'Nobody to hand over to' };
       broadcastState(r);
+      persist(r);
       return { ok: true };
     }
     case 'sync': {
@@ -388,7 +458,7 @@ export function applyAction(r: Room, userId: string, a: PartyAction): ActionResu
     }
     case 'end': {
       if (!isHost) return hostOnly();
-      closeRoom(r);
+      closeRoom(r, true);
       return { ok: true };
     }
   }

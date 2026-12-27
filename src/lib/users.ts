@@ -1,5 +1,5 @@
 import getDb from './db';
-import { createHash } from 'crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 
 export type User = {
   id: number;
@@ -8,17 +8,54 @@ export type User = {
   created_at: string;
 };
 
+// Passwords: scrypt with a per-user random salt, stored as
+// "scrypt$N$r$p$<salt b64>$<hash b64>". Older rows hold sha256(password +
+// AUTH_SECRET) — fast to brute-force if the DB ever leaked; they still log
+// in, and are rehashed with scrypt on that first successful login.
+const SCRYPT = { N: 16384, r: 8, p: 1 };
+const KEYLEN = 32;
+/** Checked against when the username doesn't exist, so timing doesn't reveal which ones do. */
+const DUMMY_HASH = `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${Buffer.alloc(16).toString('base64')}$${Buffer.alloc(KEYLEN).toString('base64')}`;
+
 function hashPassword(password: string): string {
+  const salt = randomBytes(16);
+  const hash = scryptSync(password, salt, KEYLEN, SCRYPT);
+  return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), hash.toString('base64')].join('$');
+}
+
+function legacyHash(password: string): string {
   return createHash('sha256').update(password + process.env.AUTH_SECRET).digest('hex');
+}
+
+/** Constant-time check; `rehash` = it matched an old-format hash. */
+function verifyPassword(password: string, stored: string): { ok: boolean; rehash: boolean } {
+  if (stored.startsWith('scrypt$')) {
+    const [, n, r, p, saltB64, hashB64] = stored.split('$');
+    const expected = Buffer.from(hashB64 ?? '', 'base64');
+    if (!expected.length) return { ok: false, rehash: false };
+    const got = scryptSync(password, Buffer.from(saltB64 ?? '', 'base64'), expected.length,
+      { N: Number(n), r: Number(r), p: Number(p) });
+    return { ok: timingSafeEqual(got, expected), rehash: false };
+  }
+  const a = Buffer.from(legacyHash(password));
+  const b = Buffer.from(stored);
+  const ok = a.length === b.length && timingSafeEqual(a, b);
+  return { ok, rehash: ok };
 }
 
 export function findUserByCredentials(username: string, password: string): User | null {
   const db = getDb();
-  const hash = hashPassword(password);
-  const user = db.prepare(
-    'SELECT id, username, role, created_at FROM users WHERE username = ? AND password_hash = ?'
-  ).get(username, hash) as User | undefined;
-  return user ?? null;
+  const row = db.prepare(
+    'SELECT id, username, role, created_at, password_hash FROM users WHERE username = ?'
+  ).get(username) as (User & { password_hash: string }) | undefined;
+  if (!row) {
+    verifyPassword(password, DUMMY_HASH);
+    return null;
+  }
+  const { ok, rehash } = verifyPassword(password, row.password_hash);
+  if (!ok) return null;
+  if (rehash) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), row.id);
+  return { id: row.id, username: row.username, role: row.role, created_at: row.created_at };
 }
 
 export function getAllUsers(): User[] {

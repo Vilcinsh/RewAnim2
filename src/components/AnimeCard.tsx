@@ -7,6 +7,7 @@ import { strings } from '@/lib/strings';
 import Badge from '@/components/ui/Badge';
 import ProgressBar from '@/components/ui/ProgressBar';
 import { XIcon } from '@/components/ui/icons';
+import WatchStatusBadge from '@/components/WatchStatusBadge';
 
 type PosterProps = {
   variant?: 'default';
@@ -102,6 +103,7 @@ function PosterCard({ anime, inList, meta, rank, morph, priority, className = ''
           : anime.status === 'RELEASING' && <Badge variant="airing" className="absolute left-2 top-2" />}
         {inList && <Badge variant="inList" className="absolute right-2 top-2" />}
         {score !== '—' && <Badge variant="score" className="absolute bottom-2 right-2">{score}</Badge>}
+        <WatchStatusBadge animeId={anime.id} malId={anime.idMal} total={anime.episodes} />
       </Poster>
       <span className="line-clamp-2 text-sm font-semibold leading-[1.3] group-hover:text-white">{title}</span>
       <span className="-mt-1 flex items-center gap-1.5 text-xs text-muted">
@@ -125,6 +127,7 @@ function RankedCard({ anime, rank, className = '' }: RankedProps) {
       <span className="relative flex w-[150px] shrink-0 flex-col gap-2">
         <Poster anime={anime} sizes="150px">
           {score !== '—' && <Badge variant="score" className="absolute bottom-2 right-2">{score}</Badge>}
+          <WatchStatusBadge animeId={anime.id} malId={anime.idMal} total={anime.episodes} />
         </Poster>
         <span className="line-clamp-2 text-sm font-semibold leading-[1.3]">{title}</span>
         <span className="-mt-1 flex items-center gap-1.5 text-xs text-muted">

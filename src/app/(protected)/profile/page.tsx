@@ -1,4 +1,5 @@
 import { auth } from '@/lib/auth';
+import MalAccountCard from '@/components/MalAccountCard';
 import { redirect } from 'next/navigation';
 import {
   getPreferences, getUserStats, getWatchHistory, getWatchlist, getUserTopGenres, getWeeklyTopWatchers, getEpisodeHighWater,
@@ -8,7 +9,7 @@ import { getAnimeByIds, airedEpisodes, displayTitle } from '@/lib/anilist';
 import { nowUnix } from '@/lib/time';
 import ProfileClient, { type Tab, type WatchlistEntry } from './ProfileClient';
 
-type Props = { searchParams: Promise<{ tab?: string }> };
+type Props = { searchParams: Promise<{ tab?: string; mal?: string }> };
 
 const TABS: Tab[] = ['watchlist', 'history', 'settings'];
 const NEW_WINDOW = 7 * 86400;
@@ -17,7 +18,7 @@ export default async function ProfilePage({ searchParams }: Props) {
   const session = await auth();
   if (!session?.user?.id) redirect('/login');
 
-  const { tab } = await searchParams;
+  const { tab, mal } = await searchParams;
   const userId = Number(session.user.id);
   const now = nowUnix();
   const prefs = getPreferences(userId);
@@ -66,6 +67,7 @@ export default async function ProfilePage({ searchParams }: Props) {
 
   return (
     <div className="mx-auto max-w-[1800px] px-4 pb-24 md:px-8 lg:pb-16" style={{ paddingTop: 'calc(var(--header-h) + 32px)' }}>
+      <MalAccountCard flash={mal && /^[a-z]{1,20}$/.test(mal) ? mal : null} />
       <ProfileClient
         username={session.user.name ?? 'User'}
         createdAt={createdAt}

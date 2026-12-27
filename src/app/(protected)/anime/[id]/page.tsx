@@ -17,6 +17,7 @@ import CountdownRing from '@/components/ui/CountdownRing';
 import ClampText from '@/components/ui/ClampText';
 import CopyLinkButton from '@/components/ui/CopyLinkButton';
 import WatchlistButton from '@/components/WatchlistButton';
+import MalStatusPanel from '@/components/anime/MalStatusPanel';
 import EpisodeGrid, { type EpisodeView } from '@/components/anime/EpisodeGrid';
 import { PlayIcon, StarIcon } from '@/components/ui/icons';
 import { animeAccentVars, genreTint } from '@/lib/accent';
@@ -199,6 +200,8 @@ export default async function AnimePage({ params }: Props) {
               <WatchlistButton animeId={anime.id} animeTitle={title} coverImage={anime.coverImage.extraLarge} className="!h-[50px] !bg-surface-2" />
               <CopyLinkButton />
             </div>
+            <MalStatusPanel animeId={anime.id} malId={anime.idMal} totalEpisodes={total ?? null}
+              watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length} />
           </div>
         </div>
 

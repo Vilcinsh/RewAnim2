@@ -23,6 +23,8 @@ type Provider = {
   resolveRedirect?: boolean;
   movie?: (tmdbId: string) => string;
   params?: Record<string, string>;
+  /** Added only for the sub version: on a dub they switch the player back to sub. */
+  subParams?: Record<string, string>;
 };
 
 const PROVIDERS: Record<string, Provider> = {
@@ -54,7 +56,10 @@ const PROVIDERS: Record<string, Provider> = {
     resolveRedirect: true,
     anime: (id, ep, lang) => `https://embed.vidrift.net/embed/anilist/${id}/${ep}${lang === 'dub' ? '?dub=1' : ''}`,
     animeMovie: (id, lang) => `https://embed.vidrift.net/embed/anilist/${id}${lang === 'dub' ? '?dub=1' : ''}`,
-    params: { sub: 'en', autonext: '0', fs: 'parent', brandColor: 'e50914', hide: 'next,episodes,cast' },
+    params: { autonext: '0', fs: 'parent', brandColor: 'e50914', hide: 'next,episodes,cast' },
+    // `sub=en` turns on English subtitles — on the dub (provider=animedub)
+    // it made the player go back to the subbed version.
+    subParams: { sub: 'en' },
   },
 };
 
@@ -127,5 +132,6 @@ export async function GET(req: NextRequest) {
 
   const u = new URL(url);
   for (const [k, v] of Object.entries(p.params ?? {})) u.searchParams.set(k, v);
+  if (lang === 'sub') for (const [k, v] of Object.entries(p.subParams ?? {})) u.searchParams.set(k, v);
   return NextResponse.json({ streamUrl: u.toString(), subtitleUrl: null, streamType: 'iframe' });
 }

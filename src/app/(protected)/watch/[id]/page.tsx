@@ -144,6 +144,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
             partyId={party}
             resumeAt={resumeAt}
             nextEpisode={nextEpisode}
+            totalEpisodes={anime.episodes}
           />
           </AmbientGlow>
         </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import SourceHealthPanel from '@/components/admin/SourceHealthPanel';
 
 type User = {
   id: number;
@@ -217,6 +218,10 @@ export default function AdminPage() {
             ))}
           </div>
         )}
+      </div>
+
+      <div className="mt-6">
+        <SourceHealthPanel />
       </div>
     </div>
   );
