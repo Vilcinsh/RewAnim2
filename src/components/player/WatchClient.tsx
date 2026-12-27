@@ -8,6 +8,7 @@ import { useWatchParty } from '@/components/party/useWatchParty';
 import { usePartyFollower } from '@/components/party/usePartyFollower';
 import PartyOverlay from '@/components/party/PartyOverlay';
 import PartyPanel from '@/components/party/PartyPanel';
+import MalStatusPanel from '@/components/anime/MalStatusPanel';
 import { MegaplayBridge } from '@/components/party/megaplayBridge';
 import { VidriftBridge } from '@/components/party/vidriftBridge';
 import { reportSource } from '@/lib/source-report';
@@ -73,6 +74,8 @@ type Props = {
   resumeAt?: number | null;
   /** The series' episode count (for MAL auto-sync: last one = completed). */
   totalEpisodes?: number | null;
+  /** Episodes finished (85 %+) here — for the MAL / status block. */
+  watchedHere?: number;
   /** Shown on the player's "next episode" card. */
   nextEpisode?: { label: string; title: string | null; image: string | null } | null;
 };
@@ -228,7 +231,7 @@ function savePreferredVoice(animeId: number, tid: number) {
 /** How many teams to try before giving up when the preferred one lacks this episode. */
 const VOICE_FALLBACK_TRIES = 6;
 
-export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null, totalEpisodes = null }: Props) {
+export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null, totalEpisodes = null, watchedHere = 0 }: Props) {
   const [showAllVoices, setShowAllVoices] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const autoLoadSeq = useRef(0);
@@ -1402,122 +1405,128 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       <PartyPanel partyId={partyId} party={party} inviteUrl={inviteUrl} starting={starting} startError={startError}
         onStart={startParty} onLeave={isHost ? leaveAsHost : leaveParty} onEnd={endParty} />
 
-      {/* Source panel — a party guest sees what the host picked but can't change it */}
-      <section inert={locked}
-        className={`flex flex-col gap-4 rounded-panel border border-line bg-surface p-[18px] ${locked ? 'opacity-60' : ''}`}>
-        <div className="flex flex-wrap items-center gap-5">
-          <div className="flex items-center gap-2.5">
-            <span className={label}>{W.audio.toUpperCase()}</span>
-            <div role="group" aria-label={W.audio} className="flex gap-1 rounded-btn border border-line bg-bg p-1">
-              {(['ru', 'en'] as const).map(l => (
-                <button key={l} type="button" aria-pressed={lang === l}
-                  onClick={() => {
-                    setLang(l);
-                    setStreamUrl(null);
-                    setSelectedTid(null);
-                  }}
-                  className={`h-9 rounded-[7px] px-3.5 text-[13px] transition-colors pointer-coarse:h-11 ${
-                    lang === l ? 'bg-accent font-bold text-white' : 'text-fg-2 hover:text-fg'
-                  }`}>
-                  {l === 'ru' ? W.russian : W.english}
-                </button>
-              ))}
+      {/* Servers on the left, your MAL status on the right (stacked on narrow screens). */}
+      <div className="flex flex-wrap items-start gap-4">
+        {/* Source panel — a party guest sees what the host picked but can't change it */}
+        <section inert={locked}
+          className={`flex min-w-0 flex-[999_1_460px] flex-col gap-4 rounded-panel border border-line bg-surface p-[18px] ${locked ? 'opacity-60' : ''}`}>
+          <div className="flex flex-wrap items-center gap-5">
+            <div className="flex items-center gap-2.5">
+              <span className={label}>{W.audio.toUpperCase()}</span>
+              <div role="group" aria-label={W.audio} className="flex gap-1 rounded-btn border border-line bg-bg p-1">
+                {(['ru', 'en'] as const).map(l => (
+                  <button key={l} type="button" aria-pressed={lang === l}
+                    onClick={() => {
+                      setLang(l);
+                      setStreamUrl(null);
+                      setSelectedTid(null);
+                    }}
+                    className={`h-9 rounded-[7px] px-3.5 text-[13px] transition-colors pointer-coarse:h-11 ${
+                      lang === l ? 'bg-accent font-bold text-white' : 'text-fg-2 hover:text-fg'
+                    }`}>
+                    {l === 'ru' ? W.russian : W.english}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
 
-        {notice && (
-          <p role="status" className="m-0 flex items-center justify-between gap-3 rounded-chip border border-line-hover bg-surface-3 px-4 py-2 text-sm text-fg-2">
-            {notice}
-            <button type="button" onClick={() => setNotice(null)} aria-label={W.dismiss} className="-mr-2 flex h-8 w-8 shrink-0 items-center justify-center text-muted hover:text-fg">×</button>
-          </p>
-        )}
+          {notice && (
+            <p role="status" className="m-0 flex items-center justify-between gap-3 rounded-chip border border-line-hover bg-surface-3 px-4 py-2 text-sm text-fg-2">
+              {notice}
+              <button type="button" onClick={() => setNotice(null)} aria-label={W.dismiss} className="-mr-2 flex h-8 w-8 shrink-0 items-center justify-center text-muted hover:text-fg">×</button>
+            </p>
+          )}
 
-        {error && (
-          <p role="alert" className="m-0 rounded-chip border border-accent-line bg-accent-soft px-4 py-2 text-sm text-accent-fg">{error}</p>
-        )}
+          {error && (
+            <p role="alert" className="m-0 rounded-chip border border-accent-line bg-accent-soft px-4 py-2 text-sm text-accent-fg">{error}</p>
+          )}
 
-        {lang === 'ru' && (
-          <>
-            {!malId && <p className="m-0 text-sm text-muted">{W.noMalId}</p>}
-            {malId && loadingTranslations && (
-              <div className="flex items-center gap-2 text-sm text-muted">{SPINNER}{W.loadingTranslations}</div>
-            )}
-            {!loadingTranslations && voiceTrans.length > 0 && (
-              <div className="flex flex-col gap-2.5">
-                <span className={label}>{W.voice(voiceTrans.length)}</span>
-                <div className="flex flex-wrap gap-2">
-                  {shownVoices.map(t => translationButton(t, false))}
-                  {voiceTrans.length > VOICES_SHOWN && (
-                    <button type="button" onClick={() => setShowAllVoices(v => !v)} aria-expanded={showAllVoices}
-                      className="h-9 rounded-chip border border-dashed border-line-hover px-3 text-[13px] text-fg-2 hover:text-fg pointer-coarse:h-11">
-                      {showAllVoices ? W.less : W.more(voiceTrans.length - VOICES_SHOWN)}
-                    </button>
-                  )}
+          {lang === 'ru' && (
+            <>
+              {!malId && <p className="m-0 text-sm text-muted">{W.noMalId}</p>}
+              {malId && loadingTranslations && (
+                <div className="flex items-center gap-2 text-sm text-muted">{SPINNER}{W.loadingTranslations}</div>
+              )}
+              {!loadingTranslations && voiceTrans.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  <span className={label}>{W.voice(voiceTrans.length)}</span>
+                  <div className="flex flex-wrap gap-2">
+                    {shownVoices.map(t => translationButton(t, false))}
+                    {voiceTrans.length > VOICES_SHOWN && (
+                      <button type="button" onClick={() => setShowAllVoices(v => !v)} aria-expanded={showAllVoices}
+                        className="h-9 rounded-chip border border-dashed border-line-hover px-3 text-[13px] text-fg-2 hover:text-fg pointer-coarse:h-11">
+                        {showAllVoices ? W.less : W.more(voiceTrans.length - VOICES_SHOWN)}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-            {!loadingTranslations && subTrans.length > 0 && (
-              <div className="flex flex-col gap-2.5">
-                <span className={label}>{W.subs(subTrans.length)}</span>
-                <div className="flex flex-wrap gap-2">{subTrans.map(t => translationButton(t, true))}</div>
-              </div>
-            )}
-            {!loadingTranslations && malId && translations.length === 0 && !error && (
-              <p className="m-0 text-sm text-muted">{W.noTranslations}</p>
-            )}
-          </>
-        )}
+              )}
+              {!loadingTranslations && subTrans.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  <span className={label}>{W.subs(subTrans.length)}</span>
+                  <div className="flex flex-wrap gap-2">{subTrans.map(t => translationButton(t, true))}</div>
+                </div>
+              )}
+              {!loadingTranslations && malId && translations.length === 0 && !error && (
+                <p className="m-0 text-sm text-muted">{W.noTranslations}</p>
+              )}
+            </>
+          )}
 
-        {lang === 'en' && (
-          <>
-            {enError && !enProbing && (
-              <p role="alert" className="m-0 rounded-chip border border-accent-line bg-accent-soft px-4 py-2 text-sm text-accent-fg">{enError}</p>
-            )}
-            {enProbing ? (
-              <div className="flex items-center gap-2 py-1 text-sm text-muted">{SPINNER}{W.checkingSources}</div>
-            ) : (
-              <>
-                {hasDub && (
-                  <div className="flex flex-col gap-2.5">
-                    <span className={label}>{W.dub}</span>
-                    <div className="flex flex-wrap gap-2">{dubCombos.map(comboButton)}</div>
-                  </div>
-                )}
-                {hasSub && (
-                  <div className="flex flex-col gap-2.5">
-                    <span className={label}>{W.sub}</span>
-                    <div className="flex flex-wrap gap-2">{subCombos.map(comboButton)}</div>
-                  </div>
-                )}
-                {iframeSource && !NEVER_SHIELD.has(iframeSource) && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-3 text-xs text-muted">
-                    <button type="button" role="switch" aria-checked={shielded}
-                      onClick={() => setShield(iframeSource, !shielded)}
-                      className={`flex h-8 items-center gap-1.5 rounded-chip border px-2.5 font-semibold transition-colors pointer-coarse:h-11 ${
-                        shielded ? 'border-success/40 bg-success/10 text-success' : 'border-line-strong bg-surface-3 text-fg-2 hover:text-fg'
-                      }`}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                        <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />{shielded && <path d="M8.5 12l2.5 2.5 4.5-5" />}
-                      </svg>
-                      {shielded ? W.shieldOn : W.shieldOff}
-                    </button>
-                    <span>{shielded ? W.shieldHintOn : W.shieldHintOff}</span>
-                  </div>
-                )}
-              </>
-            )}
-          </>
-        )}
+          {lang === 'en' && (
+            <>
+              {enError && !enProbing && (
+                <p role="alert" className="m-0 rounded-chip border border-accent-line bg-accent-soft px-4 py-2 text-sm text-accent-fg">{enError}</p>
+              )}
+              {enProbing ? (
+                <div className="flex items-center gap-2 py-1 text-sm text-muted">{SPINNER}{W.checkingSources}</div>
+              ) : (
+                <>
+                  {hasDub && (
+                    <div className="flex flex-col gap-2.5">
+                      <span className={label}>{W.dub}</span>
+                      <div className="flex flex-wrap gap-2">{dubCombos.map(comboButton)}</div>
+                    </div>
+                  )}
+                  {hasSub && (
+                    <div className="flex flex-col gap-2.5">
+                      <span className={label}>{W.sub}</span>
+                      <div className="flex flex-wrap gap-2">{subCombos.map(comboButton)}</div>
+                    </div>
+                  )}
+                  {iframeSource && !NEVER_SHIELD.has(iframeSource) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-3 text-xs text-muted">
+                      <button type="button" role="switch" aria-checked={shielded}
+                        onClick={() => setShield(iframeSource, !shielded)}
+                        className={`flex h-8 items-center gap-1.5 rounded-chip border px-2.5 font-semibold transition-colors pointer-coarse:h-11 ${
+                          shielded ? 'border-success/40 bg-success/10 text-success' : 'border-line-strong bg-surface-3 text-fg-2 hover:text-fg'
+                        }`}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                          <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />{shielded && <path d="M8.5 12l2.5 2.5 4.5-5" />}
+                        </svg>
+                        {shielded ? W.shieldOn : W.shieldOff}
+                      </button>
+                      <span>{shielded ? W.shieldHintOn : W.shieldHintOff}</span>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          )}
 
-        {(skipTimes.intro || skipTimes.outro) && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-muted">
-            <span>{W.skip}:</span>
-            {skipTimes.intro && <span className="text-star">● {W.intro(skipTimes.intro.start, skipTimes.intro.end)}</span>}
-            {skipTimes.outro && <span className="text-planned">● {W.outro(skipTimes.outro.start, skipTimes.outro.end)}</span>}
-          </div>
-        )}
-      </section>
+          {(skipTimes.intro || skipTimes.outro) && (
+            <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-muted">
+              <span>{W.skip}:</span>
+              {skipTimes.intro && <span className="text-star">● {W.intro(skipTimes.intro.start, skipTimes.intro.end)}</span>}
+              {skipTimes.outro && <span className="text-planned">● {W.outro(skipTimes.outro.start, skipTimes.outro.end)}</span>}
+            </div>
+          )}
+        </section>
+        <div className="flex min-w-0 flex-[1_1_300px] flex-col">
+          <MalStatusPanel animeId={animeId} malId={malId} totalEpisodes={totalEpisodes} watchedHere={watchedHere} />
+        </div>
+      </div>
     </div>
   );
 }

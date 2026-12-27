@@ -80,7 +80,8 @@ export default function MalStatusPanel({ animeId, malId, totalEpisodes, watchedH
   const busy = state === 'saving';
 
   return (
-    <section aria-label={M.title} className="flex flex-col gap-3 rounded-panel border border-line bg-surface/80 p-4">
+    <section aria-label={M.yourStatus} className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-[18px]">
+      <span className="text-xs font-bold tracking-[1px] text-muted">{M.yourStatus.toUpperCase()}</span>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={`inline-flex items-center gap-1.5 text-sm ${watchedHere ? 'text-fg' : 'text-muted'}`}>
           {total && watchedHere >= total && <CheckIcon size={14} strokeWidth={2.5} className="text-success" />}

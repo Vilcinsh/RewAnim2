@@ -222,6 +222,7 @@ export const strings = {
 
   mal: {
     title: 'MyAnimeList',
+    yourStatus: 'Your status',
     connect: 'Connect MyAnimeList',
     connectHint: 'Rate and track this anime on your MAL list from here.',
     connectedAs: (name: string) => `Connected as ${name}`,

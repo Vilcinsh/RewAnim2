@@ -1,17 +1,17 @@
 import { auth } from '@/lib/auth';
 import { authorizeUrl, malConfigured, newPkce } from '@/lib/mal';
-import { malRedirectUri, MAL_COOKIE } from '@/lib/mal-oauth';
+import { malRedirectUri, MAL_COOKIE, publicUrl } from '@/lib/mal-oauth';
 import { NextRequest, NextResponse } from 'next/server';
 
 // Start linking a MyAnimeList account: remember a PKCE verifier + state in a
 // short-lived cookie, then send the user to MAL's consent page.
 export async function GET(req: NextRequest) {
   const session = await auth();
-  if (!session?.user?.id) return NextResponse.redirect(new URL('/login', req.url));
+  if (!session?.user?.id) return NextResponse.redirect(publicUrl(req, '/login'));
 
   const back = req.nextUrl.searchParams.get('return') ?? '/profile';
   const ret = back.startsWith('/') && !back.startsWith('//') ? back : '/profile';
-  if (!malConfigured()) return NextResponse.redirect(new URL(`${ret}${ret.includes('?') ? '&' : '?'}mal=unconfigured`, req.url));
+  if (!malConfigured()) return NextResponse.redirect(publicUrl(req, `${ret}${ret.includes('?') ? '&' : '?'}mal=unconfigured`));
 
   const { verifier, state } = newPkce();
   const redirectUri = malRedirectUri(req);

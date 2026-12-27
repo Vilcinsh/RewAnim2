@@ -145,6 +145,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
             resumeAt={resumeAt}
             nextEpisode={nextEpisode}
             totalEpisodes={anime.episodes}
+            watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length}
           />
           </AmbientGlow>
         </div>

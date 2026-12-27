@@ -200,8 +200,6 @@ export default async function AnimePage({ params }: Props) {
               <WatchlistButton animeId={anime.id} animeTitle={title} coverImage={anime.coverImage.extraLarge} className="!h-[50px] !bg-surface-2" />
               <CopyLinkButton />
             </div>
-            <MalStatusPanel animeId={anime.id} malId={anime.idMal} totalEpisodes={total ?? null}
-              watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length} />
           </div>
         </div>
 
@@ -248,14 +246,18 @@ export default async function AnimePage({ params }: Props) {
             )}
           </div>
 
-          <aside className="flex w-full flex-[1_1_280px] flex-col gap-3.5 rounded-panel border border-line bg-surface p-5 text-sm md:max-w-[340px]">
-            {info.map(i => (
-              <div key={i.k} className="flex justify-between gap-4 border-b border-line pb-3 last:border-0 last:pb-0">
-                <span className="text-muted">{i.k}</span>
-                <span className="text-right">{i.v}</span>
-              </div>
-            ))}
-          </aside>
+          <div className="flex w-full flex-[1_1_280px] flex-col gap-4 md:max-w-[340px]">
+            <aside className="flex flex-col gap-3.5 rounded-panel border border-line bg-surface p-5 text-sm">
+              {info.map(i => (
+                <div key={i.k} className="flex justify-between gap-4 border-b border-line pb-3 last:border-0 last:pb-0">
+                  <span className="text-muted">{i.k}</span>
+                  <span className="text-right">{i.v}</span>
+                </div>
+              ))}
+            </aside>
+            <MalStatusPanel animeId={anime.id} malId={anime.idMal} totalEpisodes={total ?? null}
+              watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length} />
+          </div>
         </div>
       </div>
     </div>
