@@ -18,6 +18,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { animeAccentVars } from '@/lib/accent';
 import { PARTY_ID_RE } from '@/lib/party-shared';
 import { getEpisodeMeta } from '@/lib/episode-meta';
+import { getMalAccount } from '@/lib/mal';
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -145,6 +146,7 @@ export default async function WatchPage({ params, searchParams }: Props) {
             resumeAt={resumeAt}
             nextEpisode={nextEpisode}
             totalEpisodes={anime.episodes}
+            malConnected={!!userId && !!getMalAccount(userId)}
             watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length}
           />
           </AmbientGlow>

@@ -76,6 +76,8 @@ type Props = {
   totalEpisodes?: number | null;
   /** Episodes finished (85 %+) here — for the MAL / status block. */
   watchedHere?: number;
+  /** The viewer has a linked MyAnimeList account → show its status block beside the servers. */
+  malConnected?: boolean;
   /** Shown on the player's "next episode" card. */
   nextEpisode?: { label: string; title: string | null; image: string | null } | null;
 };
@@ -231,7 +233,7 @@ function savePreferredVoice(animeId: number, tid: number) {
 /** How many teams to try before giving up when the preferred one lacks this episode. */
 const VOICE_FALLBACK_TRIES = 6;
 
-export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null, totalEpisodes = null, watchedHere = 0 }: Props) {
+export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode, animeTitle, coverImage, genres, belowPlayer, partyId = null, resumeAt = null, nextEpisode = null, totalEpisodes = null, watchedHere = 0, malConnected = false }: Props) {
   const [showAllVoices, setShowAllVoices] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const autoLoadSeq = useRef(0);
@@ -1405,8 +1407,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
       <PartyPanel partyId={partyId} party={party} inviteUrl={inviteUrl} starting={starting} startError={startError}
         onStart={startParty} onLeave={isHost ? leaveAsHost : leaveParty} onEnd={endParty} />
 
-      {/* Servers on the left, your MAL status on the right (stacked on narrow screens). */}
-      <div className="flex flex-wrap items-start gap-4">
+      {/* Servers on the left, MAL status on the right (stacked on narrow screens), same height. */}
+      <div className="flex flex-wrap items-stretch gap-4">
         {/* Source panel — a party guest sees what the host picked but can't change it */}
         <section inert={locked}
           className={`flex min-w-0 flex-[999_1_460px] flex-col gap-4 rounded-panel border border-line bg-surface p-[18px] ${locked ? 'opacity-60' : ''}`}>
@@ -1523,9 +1525,11 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
             </div>
           )}
         </section>
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col">
-          <MalStatusPanel animeId={animeId} malId={malId} totalEpisodes={totalEpisodes} watchedHere={watchedHere} />
-        </div>
+        {malConnected && (
+          <div className="flex min-w-0 flex-[1_1_300px] flex-col">
+            <MalStatusPanel animeId={animeId} malId={malId} totalEpisodes={totalEpisodes} watchedHere={watchedHere} className="flex-1" />
+          </div>
+        )}
       </div>
     </div>
   );

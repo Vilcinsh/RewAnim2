@@ -16,13 +16,13 @@ type Props = {
   totalEpisodes: number | null;
   /** Episodes finished (85 %+) on this site. */
   watchedHere: number;
+  className?: string;
 };
 
-// The viewer's own status for this anime: what they've watched here, and —
-// with a linked MyAnimeList account — their MAL status, score and episode
-// count, editable in place.
-export default function MalStatusPanel({ animeId, malId, totalEpisodes, watchedHere }: Props) {
-  const [account, setAccount] = useState<{ configured: boolean; connected: boolean } | null>(null);
+// MyAnimeList status for this anime — status, score, episodes — editable in
+// place. Only rendered for viewers with a linked MAL account (the pages check
+// that on the server); linking happens in Profile → Settings.
+export default function MalStatusPanel({ malId, totalEpisodes, watchedHere, className = '' }: Props) {
   const [mine, setMine] = useState<Mine | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'saving' | 'saved' | 'error' | 'loadError'>('loading');
 
@@ -30,10 +30,7 @@ export default function MalStatusPanel({ animeId, malId, totalEpisodes, watchedH
     let stop = false;
     (async () => {
       try {
-        const me = await (await fetch('/api/mal/me', { cache: 'no-store' })).json();
-        if (stop) return;
-        setAccount({ configured: !!me.configured, connected: !!me.connected });
-        if (!me.connected || !malId) { setState('idle'); return; }
+        if (!malId) { setState('idle'); return; }
         const res = await fetch(`/api/mal/anime?mal_id=${malId}`, { cache: 'no-store' });
         const d = await res.json();
         if (stop) return;
@@ -80,8 +77,8 @@ export default function MalStatusPanel({ animeId, malId, totalEpisodes, watchedH
   const busy = state === 'saving';
 
   return (
-    <section aria-label={M.yourStatus} className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-[18px]">
-      <span className="text-xs font-bold tracking-[1px] text-muted">{M.yourStatus.toUpperCase()}</span>
+    <section aria-label={M.statusTitle} className={`flex flex-col gap-3 rounded-panel border border-line bg-surface p-[18px] ${className}`}>
+      <span className="text-xs font-bold tracking-[1px] text-muted">{M.statusTitle.toUpperCase()}</span>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={`inline-flex items-center gap-1.5 text-sm ${watchedHere ? 'text-fg' : 'text-muted'}`}>
           {total && watchedHere >= total && <CheckIcon size={14} strokeWidth={2.5} className="text-success" />}
@@ -95,19 +92,8 @@ export default function MalStatusPanel({ animeId, malId, totalEpisodes, watchedH
         </span>
       </div>
 
-      {account && !account.connected && (
-        account.configured ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <a href={`/api/mal/connect?return=${encodeURIComponent(`/anime/${animeId}`)}`}
-              className="flex h-9 items-center rounded-btn bg-[#2e51a2] px-3.5 text-[13px] font-semibold text-white transition-colors hover:brightness-110 pointer-coarse:h-11">
-              {M.connect}
-            </a>
-            <span className="text-xs text-muted">{M.connectHint}</span>
-          </div>
-        ) : null
-      )}
-
-      {account?.connected && malId && mine && (
+      {!malId && <p className="m-0 text-sm text-muted">{M.notOnMal}</p>}
+      {malId && mine && (
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs text-muted">
             {M.status}

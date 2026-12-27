@@ -33,6 +33,9 @@ export type Rewind = {
   watchlist: { added: number; started: number };
 };
 
+/** Rewind is still being designed: no banner, and /rewind is admin-only until this is true. */
+export const REWIND_PUBLIC = false;
+
 /** The year a recap is shown for: this year from mid-December, last year in January. */
 export function rewindYear(): number {
   const [y, m, d] = siteDay().split('-').map(Number);
@@ -41,6 +44,7 @@ export function rewindYear(): number {
 
 /** Show the "your Rewind is ready" banner? (Dec 15 – Jan 31) */
 export function rewindSeason(): boolean {
+  if (!REWIND_PUBLIC) return false;
   const [, m, d] = siteDay().split('-').map(Number);
   return (m === 12 && d >= 15) || m === 1;
 }

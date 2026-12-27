@@ -244,9 +244,9 @@ export default function ProfileClient({ username, createdAt, rank, topGenre, pre
       )}
 
       {tab === 'settings' && (
-        <div className="flex flex-col gap-6">
-          <Settings prefs={prefs} />
-          <MalAccountCard flash={malFlash} />
+        <div className="flex flex-wrap items-stretch gap-6">
+          <div className="flex min-w-0 flex-[1_1_480px] flex-col"><Settings prefs={prefs} /></div>
+          <div className="flex min-w-0 flex-[1_1_320px] flex-col"><MalAccountCard flash={malFlash} className="flex-1" /></div>
         </div>
       )}
     </div>
@@ -279,7 +279,7 @@ function Settings({ prefs }: { prefs: UserPreferences }) {
   }, []);
 
   return (
-    <section className="flex max-w-2xl flex-col gap-5 rounded-panel border border-line bg-surface p-6">
+    <section className="flex flex-1 flex-col gap-5 rounded-panel border border-line bg-surface p-6">
       <div className="flex flex-col gap-3">
         <span className="text-xs font-bold tracking-[1px] text-muted">{S.language.toUpperCase()}</span>
         <SegmentedControl label={S.language} tone="accent" value={lang}

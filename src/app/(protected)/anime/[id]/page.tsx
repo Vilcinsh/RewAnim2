@@ -18,6 +18,7 @@ import ClampText from '@/components/ui/ClampText';
 import CopyLinkButton from '@/components/ui/CopyLinkButton';
 import WatchlistButton from '@/components/WatchlistButton';
 import MalStatusPanel from '@/components/anime/MalStatusPanel';
+import { getMalAccount } from '@/lib/mal';
 import EpisodeGrid, { type EpisodeView } from '@/components/anime/EpisodeGrid';
 import { PlayIcon, StarIcon } from '@/components/ui/icons';
 import { animeAccentVars, genreTint } from '@/lib/accent';
@@ -255,8 +256,10 @@ export default async function AnimePage({ params }: Props) {
                 </div>
               ))}
             </aside>
-            <MalStatusPanel animeId={anime.id} malId={anime.idMal} totalEpisodes={total ?? null}
-              watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length} />
+            {userId && getMalAccount(userId) && (
+              <MalStatusPanel animeId={anime.id} malId={anime.idMal} totalEpisodes={total ?? null}
+                watchedHere={progress.filter(p => p.durationSeconds > 0 && p.watchedSeconds / p.durationSeconds >= WATCHED_AT).length} />
+            )}
           </div>
         </div>
       </div>

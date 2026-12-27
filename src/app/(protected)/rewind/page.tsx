@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
-import { getRewind, rewindYear } from '@/lib/rewind';
+import { getRewind, rewindYear, REWIND_PUBLIC } from '@/lib/rewind';
 import { strings } from '@/lib/strings';
 import RewindStory from '@/components/rewind/RewindStory';
 
@@ -17,6 +17,7 @@ export async function generateMetadata({ searchParams }: Props) {
 export default async function RewindPage({ searchParams }: Props) {
   const session = await auth();
   if (!session?.user?.id) redirect('/login');
+  if (!REWIND_PUBLIC && session.user.role !== 'admin') redirect('/dashboard');
   const { year } = await searchParams;
   const now = rewindYear();
   const y = Number.isInteger(Number(year)) && Number(year) >= 2024 && Number(year) <= now + 1 ? Number(year) : now;

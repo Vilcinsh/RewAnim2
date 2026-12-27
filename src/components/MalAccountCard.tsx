@@ -7,7 +7,7 @@ const M = strings.mal;
 
 // Profile: link / unlink MyAnimeList and switch "update MAL as I watch".
 // Also shows the result of a connect attempt (?mal=connected|failed|…).
-export default function MalAccountCard({ flash }: { flash: string | null }) {
+export default function MalAccountCard({ flash, className = '' }: { flash: string | null; className?: string }) {
   const [me, setMe] = useState<{ configured: boolean; connected: boolean; name: string | null; autoSync: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -36,7 +36,7 @@ export default function MalAccountCard({ flash }: { flash: string | null }) {
   const flashText = flash ? M.flash[flash] : null;
 
   return (
-    <section aria-label={M.title} className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-5">
+    <section aria-label={M.title} className={`flex flex-col gap-3 rounded-panel border border-line bg-surface p-6 ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <h2 className="m-0 text-[15px] font-bold">{M.title}</h2>
