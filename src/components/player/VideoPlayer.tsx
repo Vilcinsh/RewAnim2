@@ -1045,6 +1045,11 @@ export default function VideoPlayer({
         showCtrl();
         if (playing) scheduleHide();
       }}
+      // Taps/clicks count as activity too (e.g. spamming reactions without moving the mouse).
+      onPointerDown={() => {
+        showCtrl();
+        if (playing) scheduleHide();
+      }}
       onMouseLeave={() => {
         if (playing) setShowControls(false);
         setHoverPct(null);

@@ -1114,6 +1114,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
   // refs, so the bridge doesn't restart when they change.
   const nextInfoRef = useRef<{ allowed: boolean; ep: number; title: string | null; image: string | null }>({ allowed: false, ep: 0, title: null, image: null });
   const goNextRef = useRef<() => void>(() => {});
+  /** VidRift tells us when its controls show/hide — the party emoji button follows. */
+  const [vidriftUi, setVidriftUi] = useState(true);
   const mpBoxRef = useRef<HTMLDivElement>(null);
   const [mpAliveFor, setMpAliveFor] = useState<string | null>(null);
   const [mpDeadFor, setMpDeadFor] = useState<string | null>(null);
@@ -1141,6 +1143,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
           else if (!m.on && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
         }
         if (m.type === 'vidrift:nextup-play' && nextInfoRef.current.allowed) goNextRef.current();
+        if (m.type === 'vidrift:ui-visible') setVidriftUi(true);
+        if (m.type === 'vidrift:ui-hidden') setVidriftUi(false);
       });
       offVidrift = () => { off(); document.removeEventListener('fullscreenchange', syncFs); };
     }
@@ -1352,7 +1356,8 @@ export default function WatchClient({ animeId, malId, currentEp, hasNextEpisode,
                 className="relative w-full aspect-video bg-black overflow-hidden rounded-panel border border-line"
               />
               {partyLive && (
-                <PartyOverlay party={party} needsGesture={needsGesture} onResume={resume} controlsVisible
+                <PartyOverlay party={party} needsGesture={needsGesture} onResume={resume}
+                  controlsVisible={isVidrift ? vidriftUi : 'hover'}
                   unsynced={mpUnsynced || isEmbed} sourceMismatch={sourceMismatch}
                   onToggleFullscreen={isMegaplay ? toggleMpFullscreen : undefined} gestureInFrame={isVidrift} />
               )}

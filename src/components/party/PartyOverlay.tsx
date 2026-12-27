@@ -13,8 +13,12 @@ type Props = {
   party: WatchParty;
   needsGesture: boolean;
   onResume: () => void;
-  /** The player's own controls are showing (mouse moved / paused). */
-  controlsVisible: boolean;
+  /**
+   * The player's controls are showing (mouse moved / paused): the emoji button
+   * comes and goes with them. 'hover' = no way to tell (a foreign iframe
+   * swallows mouse moves) → it stays invisible until the pointer is on it.
+   */
+  controlsVisible: boolean | 'hover';
   /** This viewer isn't on the host's exact source, so timestamps won't line up. */
   sourceMismatch?: boolean;
   /** MegaPlay's bridge isn't answering, so we can't drive it: show where the host is instead. */
@@ -86,7 +90,10 @@ export default function PartyOverlay({ party, needsGesture, onResume, controlsVi
     else if (!state.intentPlaying && !isHost) pill = P.pausedByHost;
   }
 
-  const showPicker = status === 'live' && (controlsVisible || pickerOpen);
+  // Controls hid (idle mouse, fullscreen): the open picker goes with them.
+  if (controlsVisible === false && pickerOpen) setPickerOpen(false);
+  const hoverOnly = controlsVisible === 'hover';
+  const showPicker = status === 'live' && controlsVisible !== false;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20">
@@ -129,7 +136,9 @@ export default function PartyOverlay({ party, needsGesture, onResume, controlsVi
       )}
 
       {showPicker && (
-        <div data-no-video-toggle className="pointer-events-auto absolute bottom-[92px] right-3 flex flex-col items-end gap-2">
+        <div data-no-video-toggle className={`pointer-events-auto absolute bottom-[92px] right-3 flex flex-col items-end gap-2 transition-opacity duration-300 ${
+          hoverOnly && !pickerOpen ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''
+        }`}>
           {pickerOpen && (
             <div role="group" aria-label={P.reactions} title={P.reactHint}
               className="grid grid-cols-6 gap-0.5 rounded-xl border border-white/15 bg-black/75 p-1.5 backdrop-blur-sm">
